@@ -10,6 +10,8 @@ import {
   setCachedComparison,
 } from "@/lib/storage";
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const ip = getClientIp(req);

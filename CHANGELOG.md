@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-16
+
+### Fixed
+- Removed example code placeholder from the VIP Pass input field in `VipModal.tsx`.
+- Removed public hardcoded fallback VIP codes in `src/lib/storage.ts` when `VIP_CODES` is unset.
+- Guarded local ADC fallback in `src/lib/gemini.ts` from executing inside Vercel serverless functions.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

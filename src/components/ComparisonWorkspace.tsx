@@ -62,6 +62,7 @@ interface ComparisonWorkspaceProps {
   initialPriority?: string;
   initialBudget?: string;
   vipCode?: string | null;
+  onOttiReact?: (tag: "bs_alert" | "celebrate", bubble?: string) => void;
 }
 
 export function ComparisonWorkspace({
@@ -70,6 +71,7 @@ export function ComparisonWorkspace({
   initialPriority = "",
   initialBudget = "",
   vipCode = null,
+  onOttiReact,
 }: ComparisonWorkspaceProps) {
   const [activeView, setActiveView] = useState<ViewMode>("cards");
   const [recommendation, setRecommendation] =
@@ -170,6 +172,9 @@ export function ComparisonWorkspace({
       setCustomPanelOpen(false);
       if (json.recommendation.recommendedItemId) {
         setSelectedMapId(json.recommendation.recommendedItemId);
+        onOttiReact?.("celebrate", "Ketemu yang pas buat budget kamu!");
+      } else {
+        onOttiReact?.("bs_alert", "Skip dulu, gak ada yang masuk budget!");
       }
     } catch {
       setRecError("Koneksi lagi bermasalah. Coba klik lagi sebentar ya.");
@@ -249,7 +254,11 @@ export function ComparisonWorkspace({
   }, [meta]);
 
   function toggleClaim(id: string) {
+    const opening = !openClaims[id];
     setOpenClaims((prev) => ({ ...prev, [id]: !prev[id] }));
+    if (opening) {
+      onOttiReact?.("bs_alert", "Tuh kan, klaim iklannya doang manis!");
+    }
   }
 
   const shiftY: Record<VibeKey, number> = {
@@ -263,7 +272,7 @@ export function ComparisonWorkspace({
   return (
     <section className="space-y-5 sm:space-y-6 fade-in">
       {/* Control Deck */}
-      <div className="pop-box p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div data-otti-ledge className="pop-box p-4 sm:p-6 space-y-4 sm:space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -475,7 +484,7 @@ export function ComparisonWorkspace({
 
       {/* PERSONAL RECOMMENDATION VERDICT CARD */}
       {activeVibe === "custom" && recommendation && (
-        <div className="pop-box overflow-hidden fade-in">
+        <div data-otti-ledge className="pop-box overflow-hidden fade-in">
           <div
             className={`px-4 sm:px-5 py-3 sm:py-3.5 border-b-[1.5px] border-[#141B29] space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 ${
               recommendedItem ? "bg-[#F3E4B8]" : "bg-[#F3DCE0]"
@@ -601,7 +610,7 @@ export function ComparisonWorkspace({
         <>
           {/* Mobile (<md): Row-Aligned 2-Column Side-by-Side VS Cards (Zero horizontal scroll!) */}
           {mobileLeft && mobileRight && (
-            <div className="md:hidden pop-box overflow-hidden">
+            <div data-otti-ledge className="md:hidden pop-box overflow-hidden">
               {ranked.length > 2 && (
                 <div className="px-3.5 py-2 bg-[#FAF9F5] border-b border-[#E2E5EB] flex items-center justify-between gap-2 text-[11.5px] font-bold text-[#4C5667]">
                   <span>Pilih 2 barang buat diadu kiri vs kanan</span>
@@ -826,6 +835,7 @@ export function ComparisonWorkspace({
             return (
               <article
                 key={it.id}
+                data-otti-ledge
                 className={`pop-box pop-lift p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
                   isTop ? "!bg-[#FAFBFD]" : ""
                 }`}
@@ -943,7 +953,7 @@ export function ComparisonWorkspace({
 
       {/* VIEW 2: SIDE-BY-SIDE (2-Column Left-vs-Right VS Table on Mobile, Full Table on Desktop) */}
       {activeView === "rows" && (
-        <div className="pop-box p-4 sm:p-6 space-y-4">
+        <div data-otti-ledge className="pop-box p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
             <div className="text-[16px] sm:text-[17px] font-extrabold">
               Head-to-head breakdown
@@ -1277,7 +1287,11 @@ export function ComparisonWorkspace({
       )}
 
       {/* VERIFIED WEB SOURCES / CITATIONS PANEL */}
-      <div id="sources-panel" className="pop-box p-4 sm:p-6 space-y-4">
+      <div
+        id="sources-panel"
+        data-otti-ledge
+        className="pop-box p-4 sm:p-6 space-y-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1.5px] border-[#E2E5EB] pb-3.5">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-[10px] bg-[#DDEBE4] text-[#174D3C] border-[1.5px] border-[#141B29] flex items-center justify-center shrink-0">

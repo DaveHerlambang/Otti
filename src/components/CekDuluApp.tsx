@@ -17,6 +17,10 @@ import {
   X,
 } from "lucide-react";
 import { ComparisonWorkspace } from "./ComparisonWorkspace";
+import {
+  OttiPetOverlay,
+  type OttiReactionEvent,
+} from "./OttiPetOverlay";
 import { VipModal } from "./VipModal";
 import { PRESET_CARDS, PRESET_DATASETS, type PresetKey } from "@/lib/presets";
 import type {
@@ -119,6 +123,14 @@ export function CekDuluApp() {
   const [quota, setQuota] = useState<QuotaStatus>(DEFAULT_QUOTA);
   const [vipCode, setVipCode] = useState<string | null>(null);
   const [vipModalOpen, setVipModalOpen] = useState(false);
+  const [ottiEnabled, setOttiEnabled] = useState(true);
+  const [ottiReaction, setOttiReaction] = useState<OttiReactionEvent | null>(
+    null
+  );
+
+  function triggerOttiReaction(tag: "bs_alert" | "celebrate", bubble?: string) {
+    setOttiReaction({ id: Date.now() + Math.random(), tag, bubble });
+  }
 
   // Sync live quota & saved VIP code on mount
   useEffect(() => {
@@ -235,6 +247,12 @@ export function CekDuluApp() {
       if (!res.ok) {
         setStage("input");
         setErrorMsg(json.error || "Gagal memproses perbandingan.");
+        if (res.status === 422) {
+          triggerOttiReaction(
+            "bs_alert",
+            "Link pendek dikunci nih, lempar screenshot aja!"
+          );
+        }
         if (res.status === 429) {
           setVipModalOpen(true);
         }
@@ -246,6 +264,13 @@ export function CekDuluApp() {
       setQuota(json.meta.quota);
       setCompareRunId((n) => n + 1);
       setStage("result");
+      if (json.dataset.recommendation) {
+        if (json.dataset.recommendation.recommendedItemId === null) {
+          triggerOttiReaction("bs_alert", "Skip dulu, gak ada yang masuk budget!");
+        } else {
+          triggerOttiReaction("celebrate", "Ketemu pilihan Otti buat kamu!");
+        }
+      }
     } catch {
       setStage("input");
       setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
@@ -311,6 +336,11 @@ export function CekDuluApp() {
       setQuota(json.meta.quota);
       setCompareRunId((n) => n + 1);
       setStage("result");
+      if (json.dataset.recommendation?.recommendedItemId === null) {
+        triggerOttiReaction("bs_alert", "Skip dulu, belum ada yang cocok!");
+      } else {
+        triggerOttiReaction("celebrate", "Nih barang beneran yang Otti cariin!");
+      }
     } catch {
       setStage("input");
       setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
@@ -497,7 +527,7 @@ export function CekDuluApp() {
             {/* MENU 2: DISCOVER / CARIIN REKOMENDASI */}
             {appMode === "discover" && (
               <>
-                <div className="pop-box p-4 sm:p-7 space-y-4 sm:space-y-5">
+                <div data-otti-ledge className="pop-box p-4 sm:p-7 space-y-4 sm:space-y-5">
                   <div className="space-y-1.5 sm:space-y-2">
                     <label
                       htmlFor="discover-query-input"
@@ -625,7 +655,7 @@ export function CekDuluApp() {
             {appMode === "compare" && (
               <>
             {/* Main Pop-Bento Composer */}
-            <div className="pop-box p-4 sm:p-7 space-y-4 sm:space-y-5">
+            <div data-otti-ledge className="pop-box p-4 sm:p-7 space-y-4 sm:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 border-b-[1.5px] border-[#E2E5EB] pb-3.5 sm:pb-4">
                 <div className="grid grid-cols-3 sm:flex gap-1.5 sm:gap-2">
                   {(
@@ -985,7 +1015,7 @@ export function CekDuluApp() {
                   : "Kaca pembesar udah naik — Otti lagi nyari mana yang beneran bagus, mana yang cuma gimmick."}
               </p>
             </div>
-            <div className="pop-box p-5 text-left space-y-2.5 text-[14px]">
+            <div data-otti-ledge className="pop-box p-5 text-left space-y-2.5 text-[14px]">
               <div className="flex items-center gap-2.5 font-bold text-[#141B29]">
                 {loadStep > 1 ? (
                   <Check className="w-4 h-4 text-[#0F766E] stroke-[3]" />
@@ -1053,21 +1083,37 @@ export function CekDuluApp() {
             initialPriority={customPriority}
             initialBudget={maxBudget}
             vipCode={vipCode}
+            onOttiReact={triggerOttiReaction}
           />
         )}
       </main>
 
       <footer className="border-t-[1.5px] border-[#141B29] bg-white py-5 mt-8">
-        <div className="max-w-[1120px] mx-auto px-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-[12.5px] text-[#4C5667]">
+        <div className="max-w-[1120px] mx-auto px-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 text-[12.5px] text-[#4C5667]">
           <span className="font-bold text-[#141B29]">
             Otti · Si Kecil Anti-Ketipu Iklan
           </span>
-          <span>
-            Next.js + TypeScript · Client-side re-ranking 0 ms · Gemini AI +
-            Google Search Grounding
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Next.js + TypeScript · Gemini AI + Google Search Grounding
+            </span>
+            <button
+              type="button"
+              onClick={() => setOttiEnabled((prev) => !prev)}
+              className="text-[11.5px] font-extrabold px-2.5 py-1 rounded-full bg-[#F6F5F0] hover:bg-[#F3E4B8] text-[#141B29] border border-[#141B29] cursor-pointer"
+            >
+              {ottiEnabled ? "Sembunyiin Otti" : "Munculin Otti"}
+            </button>
+          </div>
         </div>
       </footer>
+
+      <OttiPetOverlay
+        stage={stage}
+        loadStep={loadStep}
+        reaction={ottiReaction}
+        enabled={ottiEnabled}
+      />
 
       <VipModal
         open={vipModalOpen}
@@ -1076,6 +1122,7 @@ export function CekDuluApp() {
         onUnlocked={(code, nextQuota) => {
           setVipCode(code);
           setQuota(nextQuota);
+          triggerOttiReaction("celebrate", "Asik VIP nyala! Otti siap lembur!");
           if (typeof window !== "undefined") {
             window.sessionStorage.setItem("cekdulu_vip", code);
           }

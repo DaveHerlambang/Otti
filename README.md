@@ -106,8 +106,8 @@ src/
 
 ---
 
-## Deploying to Vercel
+## License
 
-1. Push this repository to GitHub and import it into Vercel.
-2. Add the environment variables from `.env.example` (`GEMINI_MODEL`, `ENABLE_SEARCH_GROUNDING`, `DAILY_IP_LIMIT`, `DAILY_GLOBAL_LIMIT`, `VIP_CODES`, plus your Vertex AI / WIF or AI Studio credentials and optional Firestore config).
-3. Deploy — Next.js App Router API routes and static pages build automatically with `npm run build`.
+This project is licensed under the **MIT License** — see [LICENSE](./LICENSE) for details.
+
+Copyright (c) 2026 David Putra Herlambang

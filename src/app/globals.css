@@ -140,3 +140,8 @@ textarea {
 .fade-in {
   animation: popSlide 240ms ease-out both;
 }
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

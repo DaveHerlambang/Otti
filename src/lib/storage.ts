@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { Firestore } from "@google-cloud/firestore";
+import { FieldValue, Firestore } from "@google-cloud/firestore";
 import { getVercelWifAuthClient } from "./gcp-auth";
 import type { ComparisonDataset, QuotaStatus } from "./schema";
 
@@ -44,6 +44,7 @@ function getFirestore(): Firestore | null {
         databaseId,
         authClient: wifAuthClient,
         preferRest: true,
+        ignoreUndefinedProperties: true,
       });
     } else if (clientEmail && privateKey) {
       firestoreClient = new Firestore({
@@ -54,12 +55,14 @@ function getFirestore(): Firestore | null {
           private_key: privateKey,
         },
         preferRest: true,
+        ignoreUndefinedProperties: true,
       });
     } else if (process.env.ENABLE_LOCAL_FIRESTORE === "true") {
       firestoreClient = new Firestore({
         projectId,
         databaseId,
         preferRest: true,
+        ignoreUndefinedProperties: true,
       });
     } else {
       firestoreClient = null;
@@ -194,20 +197,17 @@ async function incrementCounter(docId: string): Promise<number> {
   if (db) {
     try {
       const ref = db.collection("rate_limits").doc(docId);
-      const next = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const current = snap.exists ? Number(snap.data()?.count ?? 0) : 0;
-        const updated = current + 1;
-        tx.set(
-          ref,
-          { count: updated, updatedAt: new Date().toISOString() },
-          { merge: true }
-        );
-        return updated;
-      });
-      return next;
+      await ref.set(
+        {
+          count: FieldValue.increment(1),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      const snap = await ref.get();
+      return Number(snap.data()?.count ?? 1);
     } catch (err) {
-      console.warn("[CekDulu] Firestore counter increment error:", err);
+      console.warn("[Otti] Firestore counter increment error:", err);
     }
   }
 

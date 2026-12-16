@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - 2026-12-16
+
+### Added
+- Interactive 64×64 pixel-art Otti desktop pet overlay (`OttiPetOverlay`) with 60fps DOM-ledge patrol, drag-and-drop gravity physics, idle snooze, loading detective loop, quick-poke cycles, and reactive app-event triggers (`Bongkar`, `SKIP DULU!`, Verdict, VIP).
+- 48-frame 64×64 RGBA pixel-art sprite sheet (`public/sprites/otti/otti-sheet.png`) and Aseprite JSON-array metadata (`public/sprites/otti/otti-sheet.json`) covering 13 animation tags.
+- `[data-otti-ledge]` card anchors, reaction event wiring, and visibility toggle in `CekDuluApp`, `ComparisonWorkspace`, and `globals.css`.
+- Pixel-art sprite specification (`otti-aseprite-sprite-handoff.md`).
+- Git branching, Semantic Versioning (`MAJOR.MINOR.PATCH`), Conventional Commits, and release checklist rules in `AGENTS.md`.
+
+## [0.1.0] - 2026-12-16
+
+### Added
+- Initial Otti AI product comparator and discovery web app with Pop-Bento design system, Vertex AI Gemini grounding, preset re-ranking, personal recommendations, link resolver, rate limiting, and VIP modal.

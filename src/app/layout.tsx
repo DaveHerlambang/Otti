@@ -14,10 +14,30 @@ const jetbrainsMono = JetBrains_Mono({
   weight: ["500", "600", "700"],
 });
 
+const SITE_TITLE = "Otti — Si Kecil Anti-Ketipu Iklan";
+const SITE_DESCRIPTION =
+  "Eits, tahan dulu sebelum checkout! Biar Otti yang bongkar biaya aslinya, bedanya di mana, plus mana iklan yang cuma modal manis doang.";
+
 export const metadata: Metadata = {
-  title: "Otti — Si Kecil Anti-Ketipu Iklan",
-  description:
-    "Eits, tahan dulu sebelum checkout! Biar Otti yang bongkar biaya aslinya, bedanya di mana, plus mana iklan yang cuma modal manis doang.",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://otti-app.vercel.app"
+  ),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: "Otti",
+  openGraph: {
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: "/",
+    siteName: "Otti",
+    locale: "id_ID",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

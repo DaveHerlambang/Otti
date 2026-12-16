@@ -1,0 +1,1466 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Image from "next/image";
+import { createPortal } from "react-dom";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Wallet,
+  X,
+} from "lucide-react";
+import type {
+  BudgetFit,
+  CompareMeta,
+  ComparisonDataset,
+  PersonalRecommendation,
+  PresetVibeKey,
+  ProductItem,
+  RecommendResponse,
+  VibeKey,
+} from "@/lib/schema";
+
+type ViewMode = "cards" | "rows" | "map";
+
+const VIBE_OPTIONS: Array<{ key: PresetVibeKey; label: string }> = [
+  { key: "balanced", label: "Balance aja" },
+  { key: "hemat", label: "Budget friendly" },
+  { key: "nyaman", label: "Enak buat daily" },
+  { key: "awet", label: "Long-term / awet" },
+];
+
+const BUDGET_FIT_STYLE: Record<
+  Exclude<BudgetFit, "unknown">,
+  { label: string; className: string }
+> = {
+  within: {
+    label: "Masuk budget",
+    className: "bg-[#DDEBE4] text-[#174D3C] border-[#141B29]",
+  },
+  tight: {
+    label: "Mepet budget",
+    className: "bg-[#F3E4B8] text-[#3B2F10] border-[#141B29]",
+  },
+  over: {
+    label: "Over budget",
+    className: "bg-[#F3DCE0] text-[#7D2434] border-[#141B29]",
+  },
+};
+
+interface ComparisonWorkspaceProps {
+  dataset: ComparisonDataset;
+  meta: CompareMeta | null;
+  initialPriority?: string;
+  initialBudget?: string;
+  vipCode?: string | null;
+}
+
+export function ComparisonWorkspace({
+  dataset,
+  meta,
+  initialPriority = "",
+  initialBudget = "",
+  vipCode = null,
+}: ComparisonWorkspaceProps) {
+  const [activeView, setActiveView] = useState<ViewMode>("cards");
+  const [recommendation, setRecommendation] =
+    useState<PersonalRecommendation | null>(dataset.recommendation ?? null);
+  const [activeVibe, setActiveVibe] = useState<VibeKey>(
+    dataset.recommendation ? "custom" : "balanced"
+  );
+  const [customPanelOpen, setCustomPanelOpen] = useState(false);
+  const [customPriorityInput, setCustomPriorityInput] =
+    useState(initialPriority);
+  const [maxBudgetInput, setMaxBudgetInput] = useState(initialBudget);
+  const [isRecommending, setIsRecommending] = useState(false);
+  const [recError, setRecError] = useState<string | null>(null);
+  const [recLatencyMs, setRecLatencyMs] = useState<number | null>(null);
+
+  const [showRealCost, setShowRealCost] = useState(true);
+  const [onlyDiff, setOnlyDiff] = useState(false);
+  const [openClaims, setOpenClaims] = useState<Record<string, boolean>>({});
+  const [mobilePair, setMobilePair] = useState<[string, string] | null>(null);
+  const [pickerSide, setPickerSide] = useState<"left" | "right" | null>(null);
+  const [selectedMapId, setSelectedMapId] = useState<string>(
+    dataset.recommendation?.recommendedItemId ?? dataset.items[0]?.id ?? ""
+  );
+
+  function getItemScore(item: ProductItem): number {
+    if (activeVibe === "custom" && recommendation) {
+      return recommendation.itemScores[item.id] ?? item.scores.balanced;
+    }
+    const presetKey: PresetVibeKey =
+      activeVibe === "custom" ? "balanced" : activeVibe;
+    return item.scores[presetKey];
+  }
+
+  // 100% client-side deterministic re-ranking (0 ms, 0 API calls)
+  const ranked = useMemo(() => {
+    return [...dataset.items].sort((a, b) => {
+      const scoreA =
+        activeVibe === "custom" && recommendation
+          ? (recommendation.itemScores[a.id] ?? a.scores.balanced)
+          : a.scores[activeVibe === "custom" ? "balanced" : activeVibe];
+      const scoreB =
+        activeVibe === "custom" && recommendation
+          ? (recommendation.itemScores[b.id] ?? b.scores.balanced)
+          : b.scores[activeVibe === "custom" ? "balanced" : activeVibe];
+      return scoreB - scoreA;
+    });
+  }, [dataset.items, activeVibe, recommendation]);
+
+  const recommendedItem = useMemo(() => {
+    if (!recommendation?.recommendedItemId) return null;
+    return (
+      dataset.items.find((it) => it.id === recommendation.recommendedItemId) ??
+      null
+    );
+  }, [dataset.items, recommendation]);
+
+  async function handleRunRecommendation(e: React.FormEvent) {
+    e.preventDefault();
+    setRecError(null);
+
+    const priorityText = customPriorityInput.trim();
+    const budgetText = maxBudgetInput.trim();
+
+    if (priorityText.length < 3 && budgetText.length < 2) {
+      setRecError(
+        "Isi minimal salah satu ya: priority kamu atau batas budget maksimal."
+      );
+      return;
+    }
+
+    setIsRecommending(true);
+    try {
+      const res = await fetch("/api/recommend", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify({
+          dataset,
+          customPriority: priorityText || undefined,
+          maxBudget: budgetText || undefined,
+          vipCode: vipCode ?? undefined,
+        }),
+      });
+
+      const json = (await res.json()) as RecommendResponse & { error?: string };
+      if (!res.ok) {
+        setRecError(
+          json.error || "Gagal nyusun rekomendasi personal. Coba lagi ya."
+        );
+        return;
+      }
+
+      setRecommendation(json.recommendation);
+      setRecLatencyMs(json.meta.latencyMs);
+      setActiveVibe("custom");
+      setCustomPanelOpen(false);
+      if (json.recommendation.recommendedItemId) {
+        setSelectedMapId(json.recommendation.recommendedItemId);
+      }
+    } catch {
+      setRecError("Koneksi lagi bermasalah. Coba klik lagi sebentar ya.");
+    } finally {
+      setIsRecommending(false);
+    }
+  }
+
+  const visibleRowLabels = useMemo(() => {
+    if (!onlyDiff) return dataset.rowLabels;
+    return dataset.rowLabels.filter((r) => {
+      const uniqueVals = new Set(
+        ranked.map((it) => (it.rows[r.key] ?? "").trim().toLowerCase())
+      );
+      return uniqueVals.size > 1;
+    });
+  }, [dataset.rowLabels, onlyDiff, ranked]);
+
+  const activeMapItem =
+    ranked.find((it) => it.id === selectedMapId) ?? ranked[0];
+
+  // Mobile 2-column side-by-side contender pair (defaults to top #1 vs #2)
+  const mobileLeft =
+    (mobilePair ? ranked.find((it) => it.id === mobilePair[0]) : null) ??
+    ranked[0];
+  const mobileRight =
+    (mobilePair ? ranked.find((it) => it.id === mobilePair[1]) : null) ??
+    ranked.find((it) => it.id !== mobileLeft?.id) ??
+    ranked[1] ??
+    ranked[0];
+
+  const mobilePairItems: Array<{ item: ProductItem; rankIdx: number }> = [
+    mobileLeft,
+    mobileRight,
+  ]
+    .filter((it): it is ProductItem => Boolean(it))
+    .map((item) => ({
+      item,
+      rankIdx: ranked.findIndex((r) => r.id === item.id),
+    }));
+
+  function handleSelectMobileSide(side: "left" | "right", nextId: string) {
+    if (!mobileLeft || !mobileRight) return;
+    if (side === "left") {
+      if (nextId === mobileRight.id) {
+        setMobilePair([nextId, mobileLeft.id]);
+      } else {
+        setMobilePair([nextId, mobileRight.id]);
+      }
+    } else {
+      if (nextId === mobileLeft.id) {
+        setMobilePair([mobileRight.id, nextId]);
+      } else {
+        setMobilePair([mobileLeft.id, nextId]);
+      }
+    }
+  }
+
+  const mobileVisibleRowLabels = useMemo(() => {
+    if (!onlyDiff || !mobileLeft || !mobileRight) return dataset.rowLabels;
+    return dataset.rowLabels.filter((r) => {
+      const a = (mobileLeft.rows[r.key] ?? "").trim().toLowerCase();
+      const b = (mobileRight.rows[r.key] ?? "").trim().toLowerCase();
+      return a !== b;
+    });
+  }, [dataset.rowLabels, onlyDiff, mobileLeft, mobileRight]);
+
+  const sourceBadgeText = useMemo(() => {
+    if (!meta) return null;
+    if (meta.source === "preset") return "Preset · 0 API call";
+    if (meta.source === "cache") return `Cache hit · ${meta.latencyMs}ms`;
+    if (meta.source === "gemini")
+      return `Gemini Live${meta.grounded ? " + Search" : ""} · ${(
+        meta.latencyMs / 1000
+      ).toFixed(1)}s`;
+    return "Demo lokal · isi GEMINI_API_KEY di .env.local";
+  }, [meta]);
+
+  function toggleClaim(id: string) {
+    setOpenClaims((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  const shiftY: Record<VibeKey, number> = {
+    balanced: 0,
+    hemat: 4,
+    nyaman: -4,
+    awet: -2,
+    custom: -3,
+  };
+
+  return (
+    <section className="space-y-5 sm:space-y-6 fade-in">
+      {/* Control Deck */}
+      <div className="pop-box p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="inline-block text-[11.5px] sm:text-[12px] font-extrabold px-2.5 sm:px-3 py-0.5 rounded-full bg-[#DCE7F5] text-[#1E3A8A] border border-[#141B29]">
+                {dataset.tag}
+              </span>
+              {sourceBadgeText && (
+                <span className="inline-block font-mono text-[10.5px] sm:text-[11px] font-semibold px-2 sm:px-2.5 py-0.5 rounded-full bg-[#F6F5F0] text-[#4C5667] border border-[#D6DAE2]">
+                  {sourceBadgeText}
+                </span>
+              )}
+              {(dataset.sources?.length ?? 0) > 0 && (
+                <a
+                  href="#sources-panel"
+                  className="inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#DDEBE4] text-[#174D3C] border border-[#141B29] hover:bg-[#CDE2D7] no-underline"
+                >
+                  <Globe className="w-3 h-3" />
+                  <span>{dataset.sources?.length} sumber web</span>
+                </a>
+              )}
+            </div>
+            <h2 className="text-[20px] sm:text-[28px] font-extrabold leading-[1.2] tracking-tight mt-2 text-[#141B29]">
+              {dataset.headline}
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-3 sm:flex gap-1.5 w-full lg:w-auto shrink-0">
+            {(
+              [
+                { id: "cards", label: "Summary cards", shortLabel: "Cards" },
+                { id: "rows", label: "Side-by-side", shortLabel: "Tabel" },
+                { id: "map", label: "Sweet spot map", shortLabel: "Map" },
+              ] as const
+            ).map((tab) => {
+              const active = activeView === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveView(tab.id)}
+                  className={`px-2.5 sm:px-4 py-2 rounded-full text-[12.5px] sm:text-[13px] font-bold border-[1.5px] border-[#141B29] cursor-pointer transition-colors text-center truncate ${
+                    active
+                      ? "bg-[#141B29] text-white"
+                      : "bg-white text-[#141B29] hover:bg-[#F6F5F0]"
+                  }`}
+                >
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Priority Chips + Real Cost Switch */}
+        <div className="pt-3.5 sm:pt-4 border-t-[1.5px] border-[#E2E5EB] flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="w-full sm:w-auto text-[12.5px] sm:text-[13px] font-bold text-[#4C5667] sm:mr-1 mb-0.5 sm:mb-0">
+              Priority kamu apa?
+            </span>
+            {VIBE_OPTIONS.map((v) => {
+              const active = activeVibe === v.key;
+              return (
+                <button
+                  key={v.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveVibe(v.key);
+                    setCustomPanelOpen(false);
+                  }}
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-bold border-[1.5px] border-[#141B29] cursor-pointer transition-colors ${
+                    active
+                      ? "bg-[#1E40AF] text-white"
+                      : "bg-white text-[#141B29] hover:bg-[#F6F5F0]"
+                  }`}
+                >
+                  {v.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                if (recommendation && activeVibe !== "custom") {
+                  setActiveVibe("custom");
+                  setCustomPanelOpen(false);
+                } else {
+                  setCustomPanelOpen((prev) => !prev);
+                }
+              }}
+              className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                activeVibe === "custom" || customPanelOpen
+                  ? "bg-[#1E40AF] text-white"
+                  : "bg-[#F3E4B8] text-[#3B2F10] hover:bg-[#EDDA9E]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>
+                {recommendation ? "Custom & budget" : "+ Custom & budget"}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 bg-[#FAF9F5] md:bg-transparent border border-[#E2E5EB] md:border-0 rounded-[12px] px-3.5 py-2 md:p-0">
+            <span className="text-[12.5px] sm:text-[13px] font-bold text-[#141B29]">
+              {showRealCost ? "Hitung harga aslinya" : "Harga pajangan aja"}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showRealCost}
+              aria-label="Toggle hitungan biaya asli"
+              onClick={() => setShowRealCost((prev) => !prev)}
+              className={`w-12 h-7 rounded-full border-[1.5px] border-[#141B29] p-0.5 flex items-center cursor-pointer transition-colors shrink-0 ${
+                showRealCost ? "bg-[#1E40AF]" : "bg-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`switch-knob w-5 h-5 rounded-full bg-white border border-[#141B29] ${
+                  showRealCost ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Custom Priority & Budget Form */}
+        {customPanelOpen && (
+          <form
+            onSubmit={handleRunRecommendation}
+            className="rounded-[14px] border-[1.5px] border-[#141B29] bg-[#FAF9F5] p-3.5 sm:p-4 space-y-3 fade-in"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-[9px] bg-[#DCE7F5] text-[#1E3A8A] border-[1.5px] border-[#141B29] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[13.5px] sm:text-[14px] font-extrabold text-[#141B29]">
+                  Cek rekomendasi sesuai kondisi kamu
+                </span>
+              </div>
+              <span className="text-[11.5px] sm:text-[12px] text-[#647084]">
+                Gak makan kuota compare utama
+              </span>
+            </div>
+
+            {recError && (
+              <div className="rounded-[11px] border-[1.5px] border-[#9F3A4C] bg-[#FBF3F4] px-3.5 py-2 text-[13px] font-bold text-[#7D2434]">
+                {recError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-7 space-y-1">
+                <label
+                  htmlFor="workspace-priority"
+                  className="block text-[12px] font-bold text-[#4C5667]"
+                >
+                  Ceritain priority kamu
+                </label>
+                <input
+                  id="workspace-priority"
+                  type="text"
+                  maxLength={300}
+                  value={customPriorityInput}
+                  onChange={(e) => setCustomPriorityInput(e.target.value)}
+                  placeholder="Misal: kulit oily gampang luntur, atau design clean..."
+                  className="w-full h-[44px] sm:h-[42px] rounded-[12px] border-[1.5px] border-[#141B29] bg-white px-3.5 text-[16px] sm:text-[13.5px] placeholder-[#8C96A8] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+                />
+              </div>
+              <div className="sm:col-span-3 space-y-1">
+                <label
+                  htmlFor="workspace-budget"
+                  className="flex items-center gap-1 text-[12px] font-bold text-[#4C5667]"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-[#1E40AF]" />
+                  <span>Max budget</span>
+                </label>
+                <input
+                  id="workspace-budget"
+                  type="text"
+                  maxLength={80}
+                  value={maxBudgetInput}
+                  onChange={(e) => setMaxBudgetInput(e.target.value)}
+                  placeholder="Misal: Rp 200rb"
+                  className="w-full h-[44px] sm:h-[42px] rounded-[12px] border-[1.5px] border-[#141B29] bg-white px-3.5 text-[16px] sm:text-[13.5px] placeholder-[#8C96A8] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-end">
+                <button
+                  type="submit"
+                  disabled={isRecommending}
+                  className="btn-pop w-full h-[44px] sm:h-[42px] px-4 text-[14px] sm:text-[13.5px] inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  {isRecommending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Cek...</span>
+                    </>
+                  ) : (
+                    <span>Cek dulu</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* PERSONAL RECOMMENDATION VERDICT CARD */}
+      {activeVibe === "custom" && recommendation && (
+        <div className="pop-box overflow-hidden fade-in">
+          <div
+            className={`px-4 sm:px-5 py-3 sm:py-3.5 border-b-[1.5px] border-[#141B29] space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 ${
+              recommendedItem ? "bg-[#F3E4B8]" : "bg-[#F3DCE0]"
+            }`}
+          >
+            <div className="flex items-center justify-between sm:justify-start gap-2">
+              <div className="flex items-center gap-2">
+                <Image
+                  src="/otti-avatar.jpg"
+                  alt="Otti"
+                  width={26}
+                  height={26}
+                  className="w-[26px] h-[26px] rounded-[8px] border border-[#141B29] object-cover shrink-0 bg-[#F3E4B8]"
+                />
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#141B29] ${
+                    recommendedItem
+                      ? "bg-[#1E40AF] text-white"
+                      : "bg-[#9F3A4C] text-white"
+                  }`}
+                >
+                  {recommendedItem ? (
+                    <>
+                      <Sparkles className="w-3 h-3" />
+                      <span>PILIHAN OTTI BUAT KAMU</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-3 h-3" />
+                      <span>OTTI BILANG: SKIP DULU!</span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCustomPanelOpen((prev) => !prev)}
+                className="sm:hidden text-[11.5px] font-extrabold px-2.5 py-1 rounded-full bg-white text-[#141B29] border border-[#141B29] cursor-pointer shrink-0"
+              >
+                {customPanelOpen ? "Tutup" : "Ubah"}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="text-[12px] sm:text-[12.5px] font-bold text-[#141B29]">
+                Priority: {recommendation.prioritySummary}
+              </span>
+              {recommendation.budgetLabel && (
+                <span className="text-[11.5px] sm:text-[12px] font-extrabold px-2.5 py-0.5 rounded-full bg-white border border-[#141B29] text-[#141B29]">
+                  Budget: {recommendation.budgetLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2">
+              {recLatencyMs !== null && (
+                <span className="font-mono text-[11px] font-semibold text-[#4C5667]">
+                  {(recLatencyMs / 1000).toFixed(1)}s
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setCustomPanelOpen((prev) => !prev)}
+                className="text-[12px] font-extrabold px-3 py-1 rounded-full bg-white hover:bg-[#FAFBFD] text-[#141B29] border border-[#141B29] cursor-pointer"
+              >
+                {customPanelOpen ? "Tutup form" : "Ubah priority / budget"}
+              </button>
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+            <div className="lg:col-span-8 space-y-3">
+              {recommendedItem && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-extrabold px-3 py-1 rounded-full bg-[#DCE7F5] text-[#1E3A8A] border-[1.5px] border-[#141B29] max-w-full">
+                    <span className="truncate">
+                      Pilihan terbaik: {recommendedItem.name}
+                    </span>
+                    <span className="font-mono text-[11.5px] bg-white px-2 py-0.5 rounded-full border border-[#141B29] shrink-0">
+                      {getItemScore(recommendedItem)}%
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              <h3 className="text-[18px] sm:text-[22px] font-extrabold leading-snug text-[#141B29]">
+                {recommendation.headline}
+              </h3>
+
+              <div className="space-y-1.5 text-[14px] sm:text-[14.5px] text-[#141B29]">
+                {recommendation.reasoning.map((reason, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#0F766E] shrink-0 mt-1 stroke-[3]" />
+                    <span>{reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 space-y-2.5 sm:space-y-3">
+              {recommendation.budgetVerdict && (
+                <div className="rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] p-3.5 text-[13px] sm:text-[13.5px] leading-[1.5] text-[#141B29]">
+                  <div className="flex items-center gap-1.5 text-[12px] font-extrabold text-[#1E40AF] mb-1">
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>Cek budget kamu</span>
+                  </div>
+                  <p>{recommendation.budgetVerdict}</p>
+                </div>
+              )}
+
+              <div className="rounded-[13px] border-[1.5px] border-[#141B29] bg-[#FAF9F5] p-3.5 text-[13px] sm:text-[13.5px] leading-[1.5] text-[#3B4454]">
+                <strong className="text-[#141B29]">Pesan bawel Otti:</strong>{" "}
+                {recommendation.tradeoffNote}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 1: SUMMARY CARDS */}
+      {activeView === "cards" && (
+        <>
+          {/* Mobile (<md): Row-Aligned 2-Column Side-by-Side VS Cards (Zero horizontal scroll!) */}
+          {mobileLeft && mobileRight && (
+            <div className="md:hidden pop-box overflow-hidden">
+              {ranked.length > 2 && (
+                <div className="px-3.5 py-2 bg-[#FAF9F5] border-b border-[#E2E5EB] flex items-center justify-between gap-2 text-[11.5px] font-bold text-[#4C5667]">
+                  <span>Pilih 2 barang buat diadu kiri vs kanan</span>
+                  <span className="font-mono text-[11px] font-extrabold text-[#1E40AF] shrink-0">
+                    {ranked.length} opsi
+                  </span>
+                </div>
+              )}
+
+              {/* Contender Header Band */}
+              <div className="relative grid grid-cols-2 divide-x-[1.5px] divide-[#141B29] border-b-[1.5px] border-[#141B29]">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 z-10 w-6 h-6 rounded-full bg-[#141B29] text-white text-[9.5px] font-black flex items-center justify-center border border-white"
+                >
+                  VS
+                </span>
+                {mobilePairItems.map(({ item: it, rankIdx }, colIdx) => {
+                  const isCustomMode =
+                    activeVibe === "custom" && !!recommendation;
+                  const isTop = isCustomMode
+                    ? recommendation.recommendedItemId === it.id
+                    : rankIdx === 0;
+                  const score = getItemScore(it);
+                  const side = colIdx === 0 ? "left" : "right";
+                  return (
+                    <div
+                      key={`${side}-${it.id}`}
+                      style={{ background: it.swatch }}
+                      className={`p-3 space-y-2 ${
+                        colIdx === 0 ? "pr-3.5" : "pl-3.5"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border border-[#141B29] truncate ${
+                            isTop
+                              ? "bg-[#1E40AF] text-white"
+                              : "bg-white text-[#141B29]"
+                          }`}
+                        >
+                          {isTop
+                            ? isCustomMode
+                              ? "PAS"
+                              : "TOP #1"
+                            : `OPSI #${rankIdx + 1}`}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold bg-white border border-[#141B29] px-1.5 py-0.5 rounded-full shrink-0">
+                          {score}%
+                        </span>
+                      </div>
+
+                      {ranked.length > 2 ? (
+                        <button
+                          type="button"
+                          aria-label={`Pilih produk ${
+                            side === "left" ? "kiri" : "kanan"
+                          }`}
+                          onClick={() => setPickerSide(side)}
+                          className="relative w-full min-h-[44px] rounded-[11px] border-[1.5px] border-[#141B29] bg-white hover:bg-[#FAFBFD] shadow-[0_2px_0_#141B29] active:translate-y-[1px] active:shadow-none px-2.5 py-1.5 pr-6 flex items-center text-left cursor-pointer transition-transform"
+                        >
+                          <span className="text-[12.5px] font-extrabold text-[#141B29] leading-tight line-clamp-2">
+                            {it.name}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 text-[#141B29] shrink-0 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </button>
+                      ) : (
+                        <h3 className="text-[14.5px] font-extrabold leading-snug text-[#141B29]">
+                          {it.name}
+                        </h3>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Band 1: Real Cost / Price */}
+              <div className="px-3 py-1.5 bg-[#F0F5FC] border-b border-[#D6E2F3] text-[10.5px] font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+                {showRealCost ? "Hitungan aslinya" : "Harga pajangan"}
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] border-b border-[#E2E5EB] bg-[#F8FBFF]">
+                {mobilePairItems.map(({ item: it }, colIdx) => {
+                  const isCustomMode =
+                    activeVibe === "custom" && !!recommendation;
+                  const fit = isCustomMode
+                    ? recommendation.itemBudgetFit?.[it.id]
+                    : undefined;
+                  const fitBadge =
+                    fit && fit !== "unknown" ? BUDGET_FIT_STYLE[fit] : null;
+                  return (
+                    <div key={`price-${colIdx}-${it.id}`} className="p-3 space-y-1">
+                      <div
+                        className={`text-[13.5px] font-extrabold leading-snug ${
+                          showRealCost ? "text-[#1E40AF]" : "text-[#141B29]"
+                        }`}
+                      >
+                        {showRealCost ? it.realPrice : it.tagPrice}
+                      </div>
+                      {fitBadge && (
+                        <span
+                          className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
+                        >
+                          {fitBadge.label}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Band 2: Honest Summary */}
+              <div className="px-3 py-1.5 bg-[#FAF9F5] border-b border-[#E2E5EB] text-[10.5px] font-extrabold uppercase tracking-wider text-[#647084]">
+                Kata Otti
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] border-b border-[#E2E5EB] bg-white">
+                {mobilePairItems.map(({ item: it }, colIdx) => (
+                  <p
+                    key={`vibe-${colIdx}-${it.id}`}
+                    className="p-3 text-[12.5px] leading-[1.5] text-[#3B4454] m-0"
+                  >
+                    {it.vibeLine}
+                  </p>
+                ))}
+              </div>
+
+              {/* Band 3: Kelebihan Nyata */}
+              <div className="px-3 py-1.5 bg-[#FAF9F5] border-b border-[#E2E5EB] text-[10.5px] font-extrabold uppercase tracking-wider text-[#0F766E]">
+                Yang bikin oke
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] border-b border-[#E2E5EB] bg-white">
+                {mobilePairItems.map(({ item: it }, colIdx) => (
+                  <div
+                    key={`good-${colIdx}-${it.id}`}
+                    className="p-3 space-y-1.5 text-[12px] leading-[1.45] text-[#141B29]"
+                  >
+                    {it.good.map((g, gi) => (
+                      <div key={gi} className="flex items-start gap-1.5">
+                        <Check className="w-3.5 h-3.5 text-[#0F766E] shrink-0 mt-0.5 stroke-[3]" />
+                        <span>{g}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              {/* Band 4: Overclaim vs Realita */}
+              <div className="px-3 py-1.5 bg-[#FAF9F5] border-b border-[#E2E5EB] text-[10.5px] font-extrabold uppercase tracking-wider text-[#1E40AF]">
+                Iklan vs aslinya
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] border-b border-[#E2E5EB] bg-white">
+                {mobilePairItems.map(({ item: it }, colIdx) => {
+                  const isOpen = !!openClaims[it.id];
+                  return (
+                    <button
+                      key={`claim-${colIdx}-${it.id}`}
+                      type="button"
+                      onClick={() => toggleClaim(it.id)}
+                      className="p-3 text-left bg-transparent hover:bg-[#F6F5F0] border-0 cursor-pointer flex flex-col justify-between gap-1.5"
+                    >
+                      <div className="space-y-1">
+                        <div
+                          className={`text-[12px] leading-[1.45] text-[#4C5667] ${
+                            isOpen ? "line-through" : ""
+                          }`}
+                        >
+                          {it.claim}
+                        </div>
+                        {isOpen && (
+                          <div className="text-[12px] leading-[1.45] font-semibold text-[#141B29]">
+                            {it.reality}
+                          </div>
+                        )}
+                      </div>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-[#1E40AF]">
+                        {isOpen ? (
+                          <>
+                            Tutup <ChevronUp className="w-3 h-3" />
+                          </>
+                        ) : (
+                          <>
+                            Bongkar <ChevronDown className="w-3 h-3" />
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Band 5: Heads Up / Minus */}
+              <div className="px-3 py-1.5 bg-[#F3E4B8] border-b border-[#141B29]/20 text-[10.5px] font-extrabold uppercase tracking-wider text-[#3B2F10]">
+                Awas, minusnya
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#141B29]/20 bg-[#FBF3DA]">
+                {mobilePairItems.map(({ item: it }, colIdx) => (
+                  <div
+                    key={`minus-${colIdx}-${it.id}`}
+                    className="p-3 text-[12px] leading-[1.45] text-[#3B2F10]"
+                  >
+                    {it.minus}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Desktop (>=md): Full Multi-Column Summary Cards */}
+          <div className="hidden md:grid md:grid-cols-3 gap-5 items-stretch">
+          {ranked.map((it, idx) => {
+            const isOpen = !!openClaims[it.id];
+            const isCustomMode = activeVibe === "custom" && !!recommendation;
+            const isTop = isCustomMode
+              ? recommendation.recommendedItemId === it.id
+              : idx === 0;
+            const fit = isCustomMode
+              ? recommendation.itemBudgetFit?.[it.id]
+              : undefined;
+            const fitBadge =
+              fit && fit !== "unknown" ? BUDGET_FIT_STYLE[fit] : null;
+            const score = getItemScore(it);
+
+            return (
+              <article
+                key={it.id}
+                className={`pop-box pop-lift p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
+                  isTop ? "!bg-[#FAFBFD]" : ""
+                }`}
+              >
+                <div className="space-y-3.5 sm:space-y-4">
+                  <div
+                    className="h-16 sm:h-20 rounded-[13px] sm:rounded-[14px] border-[1.5px] border-[#141B29] p-3 sm:p-3.5 flex items-start justify-between gap-2"
+                    style={{ background: it.swatch }}
+                  >
+                    <span
+                      className={`text-[11px] sm:text-[11.5px] font-extrabold px-2.5 sm:px-3 py-0.5 rounded-full border border-[#141B29] ${
+                        isTop
+                          ? "bg-[#1E40AF] text-white"
+                          : "bg-white text-[#141B29]"
+                      }`}
+                    >
+                      {isTop
+                        ? isCustomMode
+                          ? "PAS BUAT KAMU"
+                          : "MOST WORTH IT"
+                        : `OPSI #${idx + 1}`}
+                    </span>
+                    <span className="font-mono text-[12px] font-bold bg-white border border-[#141B29] px-2.5 py-0.5 rounded-full shrink-0">
+                      {score}%
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-[18.5px] sm:text-[20px] font-extrabold leading-snug text-[#141B29]">
+                      {it.name}
+                    </h3>
+                    <div className="mt-2 pt-2 border-t border-[#E2E5EB]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-semibold text-[#647084]">
+                          {showRealCost ? "Hitungan aslinya" : "Harga pajangan"}
+                        </span>
+                        {fitBadge && (
+                          <span
+                            className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
+                          >
+                            {fitBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[15.5px] font-extrabold mt-0.5 ${
+                          showRealCost ? "text-[#1E40AF]" : "text-[#141B29]"
+                        }`}
+                      >
+                        {showRealCost ? it.realPrice : it.tagPrice}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[14.5px] leading-[1.6] text-[#3B4454]">
+                    {it.vibeLine}
+                  </p>
+
+                  <div className="space-y-1.5 text-[14px] text-[#141B29]">
+                    {it.good.map((g, gi) => (
+                      <div key={gi} className="flex items-start gap-2">
+                        <Check className="w-4 h-4 text-[#0F766E] shrink-0 mt-1 stroke-[3]" />
+                        <span>{g}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleClaim(it.id)}
+                    className="w-full text-left rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] hover:bg-[#DCE7F5]/40 p-3 cursor-pointer transition-colors"
+                  >
+                    <div className="flex justify-between items-center text-[12px] font-extrabold text-[#1E40AF]">
+                      <span>
+                        {isOpen
+                          ? "Aslinya kata Otti:"
+                          : "Iklan vs aslinya"}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        {isOpen ? (
+                          <>
+                            Tutup <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            Bongkar <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-[13.5px] text-[#4C5667] mt-1 ${
+                        isOpen ? "line-through" : ""
+                      }`}
+                    >
+                      {it.claim}
+                    </div>
+                    {isOpen && (
+                      <div className="text-[13.5px] text-[#141B29] font-semibold mt-1.5">
+                        {it.reality}
+                      </div>
+                    )}
+                  </button>
+                </div>
+
+                <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 text-[13.5px] leading-[1.5] text-[#3B2F10]">
+                  <strong>Awas, minusnya:</strong> {it.minus}
+                </div>
+              </article>
+            );
+          })}
+          </div>
+        </>
+      )}
+
+      {/* VIEW 2: SIDE-BY-SIDE (2-Column Left-vs-Right VS Table on Mobile, Full Table on Desktop) */}
+      {activeView === "rows" && (
+        <div className="pop-box p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+            <div className="text-[16px] sm:text-[17px] font-extrabold">
+              Head-to-head breakdown
+            </div>
+            <label className="inline-flex items-center gap-2 text-[12.5px] sm:text-[13.5px] font-bold cursor-pointer bg-[#F3E4B8] border-[1.5px] border-[#141B29] px-3 sm:px-3.5 py-1.5 rounded-full select-none">
+              <input
+                type="checkbox"
+                checked={onlyDiff}
+                onChange={(e) => setOnlyDiff(e.target.checked)}
+                className="accent-[#1E40AF] w-4 h-4"
+              />
+              <span>Show bedanya aja</span>
+            </label>
+          </div>
+
+          {/* Mobile (<sm): True Left-vs-Right 2-Column Comparison Table (Zero horizontal scroll!) */}
+          {mobileLeft && mobileRight && (
+            <div className="sm:hidden rounded-[14px] border-[1.5px] border-[#141B29] overflow-hidden">
+              {/* Sticky-style 2-Column Contender Header */}
+              <div className="relative grid grid-cols-2 divide-x-[1.5px] divide-[#141B29] border-b-[1.5px] border-[#141B29]">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-2.5 -translate-x-1/2 z-10 w-6 h-6 rounded-full bg-[#141B29] text-white text-[9.5px] font-black flex items-center justify-center border border-white"
+                >
+                  VS
+                </span>
+                {mobilePairItems.map(({ item: it, rankIdx }, colIdx) => {
+                  const isCustomMode =
+                    activeVibe === "custom" && !!recommendation;
+                  const isTop = isCustomMode
+                    ? recommendation.recommendedItemId === it.id
+                    : rankIdx === 0;
+                  const side = colIdx === 0 ? "left" : "right";
+                  return (
+                    <div
+                      key={`tbl-head-${side}-${it.id}`}
+                      style={{ background: it.swatch }}
+                      className={`p-2.5 space-y-2 ${
+                        colIdx === 0 ? "pr-4" : "pl-4"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full border border-[#141B29] ${
+                            isTop
+                              ? "bg-[#1E40AF] text-white"
+                              : "bg-white text-[#141B29]"
+                          }`}
+                        >
+                          {isTop
+                            ? isCustomMode
+                              ? "PAS"
+                              : "TOP #1"
+                            : `#${rankIdx + 1}`}
+                        </span>
+                        <span className="font-mono text-[10.5px] font-bold bg-white border border-[#141B29] px-1.5 py-0.5 rounded-full">
+                          {getItemScore(it)}%
+                        </span>
+                      </div>
+                      {ranked.length > 2 ? (
+                        <button
+                          type="button"
+                          aria-label={`Pilih produk tabel ${
+                            side === "left" ? "kiri" : "kanan"
+                          }`}
+                          onClick={() => setPickerSide(side)}
+                          className="relative w-full min-h-[42px] rounded-[10px] border-[1.5px] border-[#141B29] bg-white hover:bg-[#FAFBFD] shadow-[0_2px_0_#141B29] active:translate-y-[1px] active:shadow-none px-2 py-1.5 pr-6 flex items-center text-left cursor-pointer transition-transform"
+                        >
+                          <span className="text-[12px] font-extrabold text-[#141B29] leading-tight line-clamp-2">
+                            {it.name}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 text-[#141B29] shrink-0 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </button>
+                      ) : (
+                        <div className="text-[13px] font-extrabold text-[#141B29] leading-snug">
+                          {it.name}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Row 0: Real Cost / Harga Etalase */}
+              <div className="px-3 py-1.5 bg-[#F0F5FC] border-b border-[#D6E2F3] text-[10.5px] font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+                {showRealCost ? "Biaya aslinya" : "Harga pajangan"}
+              </div>
+              <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#D6E2F3] border-b border-[#E2E5EB] bg-[#F8FBFF]">
+                {mobilePairItems.map(({ item: it }, colIdx) => (
+                  <div
+                    key={`tbl-cost-${colIdx}-${it.id}`}
+                    className="p-3 text-[13px] font-extrabold text-[#1E40AF] leading-snug"
+                  >
+                    {showRealCost ? it.realPrice : it.tagPrice}
+                  </div>
+                ))}
+              </div>
+
+              {/* Dynamic Aspect Rows */}
+              {mobileVisibleRowLabels.map((r, rIdx) => (
+                <div key={r.key}>
+                  <div className="px-3 py-1.5 bg-[#FAF9F5] border-b border-[#E2E5EB] text-[10.5px] font-extrabold uppercase tracking-wider text-[#4C5667]">
+                    {r.label}
+                  </div>
+                  <div
+                    className={`grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] bg-white ${
+                      rIdx < mobileVisibleRowLabels.length - 1
+                        ? "border-b border-[#E2E5EB]"
+                        : ""
+                    }`}
+                  >
+                    {mobilePairItems.map(({ item: it }, colIdx) => (
+                      <div
+                        key={`tbl-${r.key}-${colIdx}-${it.id}`}
+                        className="p-3 text-[12.5px] leading-[1.45] text-[#141B29]"
+                      >
+                        {it.rows[r.key] ?? "—"}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Desktop / Tablet: Full Side-by-Side Table */}
+          <div className="hidden sm:block overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[600px]">
+              <thead>
+                <tr className="border-b-[1.5px] border-[#141B29] text-[13px] text-[#4C5667]">
+                  <th className="py-3 pr-4 w-[22%]">Aspect</th>
+                  {ranked.map((it, idx) => {
+                    const isCustomMode =
+                      activeVibe === "custom" && !!recommendation;
+                    const isTop = isCustomMode
+                      ? recommendation.recommendedItemId === it.id
+                      : idx === 0;
+                    return (
+                      <th
+                        key={it.id}
+                        className="py-3 px-3 text-[#141B29] font-extrabold"
+                      >
+                        {isTop && (
+                          <span className="text-[11px] font-extrabold text-[#1E40AF] block">
+                            {isCustomMode ? "PAS BUAT KAMU" : "TOP PICK"}
+                          </span>
+                        )}
+                        {it.name}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E5EB] text-[14px]">
+                <tr className="bg-[#F0F5FC]">
+                  <td className="py-3.5 pr-4 font-bold">
+                    {showRealCost ? "Biaya aslinya" : "Harga pajangan"}
+                  </td>
+                  {ranked.map((it) => (
+                    <td
+                      key={it.id}
+                      className="py-3.5 px-3 font-extrabold text-[#1E40AF]"
+                    >
+                      {showRealCost ? it.realPrice : it.tagPrice}
+                    </td>
+                  ))}
+                </tr>
+                {visibleRowLabels.map((r) => (
+                  <tr key={r.key}>
+                    <td className="py-3.5 pr-4 font-bold text-[#4C5667]">
+                      {r.label}
+                    </td>
+                    {ranked.map((it) => (
+                      <td key={it.id} className="py-3.5 px-3 text-[#141B29]">
+                        {it.rows[r.key] ?? "—"}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 3: SWEET SPOT 2D MAP */}
+      {activeView === "map" && activeMapItem && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+          <div className="lg:col-span-7 pop-box p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[12.5px] sm:text-[13px] font-bold">
+              <span>Tap produknya buat lihat spill</span>
+              <span className="text-[#1E40AF]">Kanan atas = sweet spot</span>
+            </div>
+            <div className="relative w-full h-[290px] sm:h-[350px] bg-[#F6F5F0] border-[1.5px] border-[#141B29] rounded-[14px] overflow-hidden">
+              <div className="absolute left-1/2 top-4 bottom-4 w-[1.5px] bg-[#D6DAE2]" />
+              <div className="absolute top-1/2 left-4 right-4 h-[1.5px] bg-[#D6DAE2]" />
+
+              <span className="absolute top-2.5 left-2.5 text-[10px] sm:text-[11px] font-bold bg-white px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-[#141B29]">
+                Pricey tapi bagus
+              </span>
+              <span className="absolute top-2.5 right-2.5 text-[10px] sm:text-[11px] font-extrabold bg-[#DDEBE4] text-[#174D3C] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-[#141B29]">
+                Worth to buy
+              </span>
+              <span className="absolute bottom-7 sm:bottom-3 left-2.5 text-[10px] sm:text-[11px] font-bold bg-[#F3DCE0] text-[#7D2434] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-[#141B29]">
+                Skip dulu deh
+              </span>
+              <span className="absolute bottom-7 sm:bottom-3 right-2.5 text-[10px] sm:text-[11px] font-bold bg-[#DCE7F5] text-[#1E3A8A] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-[#141B29]">
+                Budget pick
+              </span>
+              <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10.5px] sm:text-[11px] font-bold text-[#647084] pointer-events-none whitespace-nowrap">
+                Lebih ramah dompet →
+              </span>
+
+              {ranked.map((it, idx) => {
+                const isSel = it.id === activeMapItem.id;
+                const xPos = Math.max(22, Math.min(78, it.coords.x));
+                const yPos = Math.max(
+                  22,
+                  Math.min(74, it.coords.y + (idx === 0 ? -4 : shiftY[activeVibe]))
+                );
+                const shortPrice = it.tagPrice.split(" ").slice(0, 2).join(" ");
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => setSelectedMapId(it.id)}
+                    aria-label={it.name}
+                    className="dot-node flex flex-col items-center"
+                    style={{
+                      left: `${xPos}%`,
+                      top: `${yPos}%`,
+                      zIndex: isSel ? 15 : 10,
+                    }}
+                  >
+                    {/* Mobile: compact numbered pin (zero overlap/clipping) */}
+                    <span
+                      className={`sm:hidden w-9 h-9 rounded-full text-[13px] font-extrabold border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] flex items-center justify-center ${
+                        isSel
+                          ? "bg-[#1E40AF] text-white scale-110"
+                          : "bg-white text-[#141B29]"
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+
+                    {/* Desktop/Tablet: full product pill + short price */}
+                    <span
+                      className={`hidden sm:inline-block px-3.5 py-1.5 rounded-full text-[13px] font-extrabold border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] max-w-[195px] truncate ${
+                        isSel
+                          ? "bg-[#1E40AF] text-white"
+                          : "bg-white text-[#141B29]"
+                      }`}
+                    >
+                      {it.name}
+                    </span>
+                    <span className="hidden sm:inline-block text-[11px] font-bold text-[#4C5667] bg-white px-1.5 rounded mt-1 whitespace-nowrap">
+                      {shortPrice}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile Quick Item Switcher / Legend below map */}
+            <div className="flex sm:hidden flex-wrap gap-1.5 pt-1">
+              {ranked.map((it, idx) => {
+                const isSel = it.id === activeMapItem.id;
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => setSelectedMapId(it.id)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-bold border-[1.5px] border-[#141B29] cursor-pointer inline-flex items-center gap-1.5 max-w-full ${
+                      isSel
+                        ? "bg-[#1E40AF] text-white"
+                        : "bg-white text-[#141B29]"
+                    }`}
+                  >
+                    <span
+                      className={`font-mono text-[11px] font-extrabold ${
+                        isSel ? "text-[#DCE7F5]" : "text-[#1E40AF]"
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <span className="truncate">{it.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <aside className="lg:col-span-5 pop-box p-4 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-3.5 sm:space-y-4">
+              <div
+                className="rounded-[13px] sm:rounded-[14px] border-[1.5px] border-[#141B29] p-3.5 sm:p-4 flex justify-between items-center gap-2"
+                style={{ background: activeMapItem.swatch }}
+              >
+                <span className="text-[12.5px] sm:text-[13px] font-extrabold">
+                  Match {getItemScore(activeMapItem)}%
+                </span>
+                <span className="text-[13.5px] sm:text-[14px] font-extrabold text-right">
+                  {activeMapItem.tagPrice}
+                </span>
+              </div>
+              <div>
+                <h3 className="text-[19px] sm:text-[22px] font-extrabold leading-snug">
+                  {activeMapItem.name}
+                </h3>
+                <p className="text-[14px] sm:text-[15px] text-[#3B4454] mt-1.5 leading-[1.6]">
+                  {activeMapItem.vibeLine}
+                </p>
+              </div>
+              <div className="space-y-2 text-[13.5px] sm:text-[14px]">
+                {activeMapItem.good.map((g, gi) => (
+                  <div key={gi} className="flex gap-2">
+                    <Check className="w-4 h-4 text-[#0F766E] shrink-0 mt-1 stroke-[3]" />
+                    <span>{g}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 text-[13px] sm:text-[13.5px] text-[#3B2F10]">
+                <strong>Heads up:</strong> {activeMapItem.minus}
+              </div>
+            </div>
+            <div className="text-[12px] sm:text-[12.5px] font-bold text-[#647084] pt-3 border-t border-[#E2E5EB]">
+              Tap item lain di map buat bandingin langsung.
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* VERIFIED WEB SOURCES / CITATIONS PANEL */}
+      <div id="sources-panel" className="pop-box p-4 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1.5px] border-[#E2E5EB] pb-3.5">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-[10px] bg-[#DDEBE4] text-[#174D3C] border-[1.5px] border-[#141B29] flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4" />
+            </span>
+            <div>
+              <h3 className="text-[16px] font-extrabold text-[#141B29]">
+                Bukti yang Otti nemu
+              </h3>
+              <p className="text-[12.5px] text-[#4C5667]">
+                {(dataset.sources?.length ?? 0) > 0
+                  ? "Otti gak asal ngomong — ini link web asli yang Otti cek langsung lewat Google Search."
+                  : meta?.source === "preset"
+                    ? "Preset contoh ini udah Otti pilihin biar gratis 0 kuota. Coba masukin barang sendiri biar Otti cariin bukti web aslinya!"
+                    : "Hasil diambil dari pengetahuan model + input kamu (aktifkan ENABLE_SEARCH_GROUNDING=true untuk tautan Google Search live)."}
+              </p>
+            </div>
+          </div>
+          {(dataset.sources?.length ?? 0) > 0 && (
+            <span className="text-[12px] font-extrabold px-3 py-1 rounded-full bg-[#DDEBE4] text-[#174D3C] border border-[#141B29]">
+              {dataset.sources?.length} sumber terverifikasi
+            </span>
+          )}
+        </div>
+
+        {(dataset.sources?.length ?? 0) > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {dataset.sources!.map((src, idx) => (
+              <a
+                key={`${src.url}-${idx}`}
+                href={src.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] hover:bg-[#DCE7F5]/45 p-3.5 flex flex-col justify-between gap-2 transition-colors no-underline"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[13.5px] font-bold text-[#141B29] group-hover:text-[#1E40AF] line-clamp-2 leading-snug">
+                    {src.title}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#647084] group-hover:text-[#1E40AF] shrink-0 mt-0.5" />
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="font-mono text-[11px] font-semibold text-[#4C5667] truncate">
+                    {src.domain}
+                  </span>
+                  <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#D6DAE2] text-[#141B29]">
+                    #{idx + 1}
+                  </span>
+                </div>
+              </a>
+            ))}
+          </div>
+        )}
+
+        {(dataset.searchQueries?.length ?? 0) > 0 && (
+          <div className="pt-2 flex flex-wrap items-center gap-2 text-[12px]">
+            <span className="inline-flex items-center gap-1 font-bold text-[#4C5667]">
+              <Search className="w-3.5 h-3.5" />
+              Kueri Google yang dijalankan:
+            </span>
+            {dataset.searchQueries!.map((q, qi) => (
+              <span
+                key={qi}
+                className="px-2.5 py-0.5 rounded-full bg-[#F6F5F0] border border-[#D6DAE2] text-[#141B29] font-medium"
+              >
+                &ldquo;{q}&rdquo;
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* CUSTOM POP-BENTO BOTTOM SHEET PICKER (Portaled to document.body so fixed is always viewport-anchored) */}
+      {pickerSide &&
+        mobileLeft &&
+        mobileRight &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-[#141B29]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pilih produk sisi ${
+              pickerSide === "left" ? "kiri" : "kanan"
+            }`}
+            onClick={() => setPickerSide(null)}
+          >
+            <div
+              className="w-full max-w-[440px] bg-[#F6F5F0] border-t-[1.5px] sm:border-[1.5px] border-[#141B29] rounded-t-[24px] sm:rounded-[20px] shadow-[0_-6px_28px_rgba(20,27,41,0.22)] overflow-hidden fade-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Mobile grab bar */}
+              <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white">
+                <span className="w-10 h-1 rounded-full bg-[#CBD5E1]" />
+              </div>
+
+              {/* Header */}
+              <div className="px-5 py-3.5 bg-white border-b-[1.5px] border-[#141B29] flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#1E40AF]">
+                    Adu kiri vs kanan
+                  </div>
+                  <h3 className="text-[17px] font-extrabold text-[#141B29] leading-tight mt-0.5">
+                    Pilih produk sisi {pickerSide === "left" ? "kiri" : "kanan"}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerSide(null)}
+                  aria-label="Tutup pilihan"
+                  className="w-8 h-8 rounded-full bg-[#F3E4B8] hover:bg-[#EDDA9E] border-[1.5px] border-[#141B29] flex items-center justify-center cursor-pointer text-[#141B29] shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Option Cards */}
+              <div className="p-4 pb-6 space-y-2.5 max-h-[65vh] overflow-y-auto">
+                {ranked.map((opt, oi) => {
+                  const activeId =
+                    pickerSide === "left" ? mobileLeft.id : mobileRight.id;
+                  const otherId =
+                    pickerSide === "left" ? mobileRight.id : mobileLeft.id;
+                  const isSelected = opt.id === activeId;
+                  const isOnOtherSide = opt.id === otherId;
+                  const optScore = getItemScore(opt);
+
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectMobileSide(pickerSide, opt.id);
+                        setPickerSide(null);
+                      }}
+                      className={`w-full rounded-[15px] border-[1.5px] border-[#141B29] p-3.5 text-left cursor-pointer transition-all flex items-center justify-between gap-3 ${
+                        isSelected
+                          ? "bg-[#EFF4FC] ring-2 ring-[#1E40AF] shadow-[0_2px_0_#141B29]"
+                          : "bg-white hover:bg-[#FAFBFD] shadow-[0_2px_0_#141B29] active:translate-y-[1px]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          style={{ background: opt.swatch }}
+                          className="w-10 h-10 rounded-[11px] border-[1.5px] border-[#141B29] font-extrabold text-[13px] text-[#141B29] flex items-center justify-center shrink-0"
+                        >
+                          #{oi + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[14.5px] font-extrabold text-[#141B29] leading-snug">
+                            {opt.name}
+                          </div>
+                          <div className="text-[12.5px] font-semibold text-[#4C5667] mt-0.5 truncate">
+                            {showRealCost ? opt.realPrice : opt.tagPrice}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="font-mono text-[11.5px] font-extrabold px-2 py-0.5 rounded-full bg-[#F6F5F0] border border-[#141B29] text-[#141B29]">
+                          {optScore}%
+                        </span>
+                        {isSelected && (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-[#1E40AF] text-white">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                            Dipilih
+                          </span>
+                        )}
+                        {isOnOtherSide && (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-[#F3E4B8] border border-[#141B29] text-[#3B2F10]">
+                            <ArrowLeftRight className="w-2.5 h-2.5" />
+                            Tukar sisi
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </section>
+  );
+}

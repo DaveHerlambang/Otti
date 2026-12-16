@@ -1,0 +1,105 @@
+import { NextRequest, NextResponse } from "next/server";
+import { generateDiscoveryWithGemini } from "@/lib/gemini";
+import { getClientIp } from "@/lib/ip";
+import { DiscoverRequestSchema, type CompareResponse } from "@/lib/schema";
+import {
+  buildCacheKey,
+  checkAndConsumeQuota,
+  getCachedComparison,
+  getQuotaStatus,
+  setCachedComparison,
+} from "@/lib/storage";
+
+export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+  const ip = getClientIp(req);
+
+  try {
+    const rawBody = await req.json();
+    const parsed = DiscoverRequestSchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            "Ceritain dulu barang atau layanan apa yang lagi kamu cari ya (minimal 3 karakter).",
+          details: parsed.error.flatten(),
+        },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const vipCode = req.headers.get("x-vip-code") ?? data.vipCode ?? null;
+
+    // 1. Check 7-day Cache BEFORE consuming quota!
+    const cacheKey = buildCacheKey({
+      mode: "discover",
+      pastedText: data.query,
+      customPriority: data.customPriority,
+      maxBudget: data.maxBudget,
+    });
+
+    const cachedDataset = await getCachedComparison(cacheKey);
+    if (cachedDataset) {
+      const quota = await getQuotaStatus(ip, vipCode);
+      const response: CompareResponse = {
+        dataset: cachedDataset,
+        meta: {
+          source: "cache",
+          cached: true,
+          grounded: (cachedDataset.sources?.length ?? 0) > 0,
+          latencyMs: Date.now() - startedAt,
+          quota,
+        },
+      };
+      return NextResponse.json(response);
+    }
+
+    // 2. Enforce Per-IP + Global Daily Cap unless VIP Pass
+    const gate = await checkAndConsumeQuota(ip, vipCode);
+    if (!gate.allowed) {
+      const msg =
+        gate.reason === "global_limit"
+          ? "Kuota harian global hari ini udah penuh biar server tetep aman. Coba lagi besok atau pakai VIP Pass ya!"
+          : "Kuota free check kamu (2×/hari) udah habis nih. Coba preset gratis di menu Bandingin atau masukkan VIP / Recruiter Pass!";
+      return NextResponse.json(
+        {
+          error: msg,
+          reason: gate.reason,
+          quota: gate.status,
+        },
+        { status: 429 }
+      );
+    }
+
+    // 3. Run Gemini + Live Google Search Discovery
+    const generated = await generateDiscoveryWithGemini(data);
+
+    if (generated.source === "gemini") {
+      await setCachedComparison(cacheKey, generated.dataset);
+    }
+
+    const response: CompareResponse = {
+      dataset: generated.dataset,
+      meta: {
+        source: generated.source,
+        cached: false,
+        grounded: generated.grounded,
+        latencyMs: Date.now() - startedAt,
+        model: generated.model,
+        quota: gate.status,
+      },
+    };
+    return NextResponse.json(response);
+  } catch (err) {
+    console.error("[CekDulu] /api/discover error:", err);
+    return NextResponse.json(
+      {
+        error:
+          "Lagi ada gangguan pas nyariin rekomendasinya. Coba ulang sebentar lagi ya.",
+      },
+      { status: 500 }
+    );
+  }
+}

@@ -1,26 +1,142 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #F6F5F0;
+  --surface: #FFFFFF;
+  --ink: #141B29;
+  --muted: #4C5667;
+  --subtle: #647084;
+  --line: #E2E5EB;
+  --cobalt: #1E40AF;
+  --cobalt-dark: #1E3A8A;
+  --ochre: #F3E4B8;
+  --rose: #F3DCE0;
+  --sage: #DDEBE4;
+  --sky: #DCE7F5;
+  --teal: #0F766E;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+button,
+a,
+input,
+textarea {
+  touch-action: manipulation;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pop-box {
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+@media (min-width: 640px) {
+  .pop-box {
+    border-radius: 20px;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.pop-lift {
+  transition: transform 130ms ease, box-shadow 130ms ease;
+}
+
+.pop-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 0 var(--ink);
+}
+
+.pop-lift:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.btn-pop {
+  background: var(--cobalt);
+  color: #FFFFFF;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 3px 0 var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 110ms ease, box-shadow 110ms ease, background 120ms ease;
+}
+
+.btn-pop:hover {
+  background: var(--cobalt-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 var(--ink);
+}
+
+.btn-pop:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.btn-pop:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.switch-knob {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dot-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  transition: left 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 130ms ease;
+  cursor: pointer;
+}
+
+.dot-node:hover {
+  transform: translate(-50%, -50%) scale(1.06);
+  z-index: 20;
+}
+
+@keyframes popSlide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: popSlide 240ms ease-out both;
 }

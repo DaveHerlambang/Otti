@@ -22,19 +22,49 @@
 
 # misc
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.pem
+*.key
+*.p12
 
-# debug
+# editor & IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# debug & logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (ignore all real env files, allow sanitized template)
 .env*
+!.env.example
 
-# vercel
+# google cloud / service account credentials
+service-account*.json
+*-service-account*.json
+*credentials*.json
+application_default_credentials.json
+
+# vercel & turbo
 .vercel
+.turbo/
+
+# local AI agent configs
+.gemini/
+.claude/
+.cursor/
+
+# test artifacts & temp files
+playwright-report/
+test-results/
+*.tmp
+*.bak
 
 # typescript
 *.tsbuildinfo

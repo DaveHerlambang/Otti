@@ -428,8 +428,8 @@ function createGenAIClient(): {
       };
     }
 
-    // Local ADC fallback (if user ran `gcloud auth application-default login`)
-    if (projectId) {
+    // Local ADC fallback (only outside Vercel, when user ran `gcloud auth application-default login`)
+    if (projectId && !process.env.VERCEL) {
       return {
         client: new GoogleGenAI({
           vertexai: true,

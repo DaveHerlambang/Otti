@@ -169,8 +169,7 @@ export function VipModal({ open, quota, onClose, onUnlocked }: VipModalProps) {
                   autoCapitalize="characters"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  placeholder="Contoh: HR2026"
-                  className="w-full h-[46px] rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] focus:bg-white pl-10 pr-4 text-[16px] sm:text-[14.5px] font-semibold tracking-wide text-[#141B29] placeholder:font-normal placeholder:tracking-normal placeholder-[#8C96A8] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+                  className="w-full h-[46px] rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] focus:bg-white pl-10 pr-4 text-[16px] sm:text-[14.5px] font-semibold tracking-wide text-[#141B29] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
                 />
               </div>
             </div>

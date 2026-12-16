@@ -97,7 +97,7 @@ export function isValidVipCode(code?: string | null): boolean {
   if (!code) return false;
   const normalized = code.trim().toUpperCase();
   if (!normalized) return false;
-  const allowed = (process.env.VIP_CODES ?? "BESTIE,HR2026,RECRUITER")
+  const allowed = (process.env.VIP_CODES ?? "")
     .split(",")
     .map((c) => c.trim().toUpperCase())
     .filter(Boolean);

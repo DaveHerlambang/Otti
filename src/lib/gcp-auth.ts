@@ -32,13 +32,14 @@ export function getVercelWifAuthClient(): IdentityPoolClient | null {
 
   const useVercelDefaultAudience =
     process.env.GCP_WIF_USE_DEFAULT_VERCEL_AUDIENCE === "true";
-  const gcpAudience = `https://iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${poolId}/providers/${providerId}`;
+  // GCP STS endpoint requires scheme-less `//iam.googleapis.com/...` resource name,
+  // while GCP OIDC default JWT `aud` claim expects `https://iam.googleapis.com/...`.
+  const stsAudience = `//iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${poolId}/providers/${providerId}`;
+  const jwtAudience = `https:${stsAudience}`;
 
   cachedWifClient = new IdentityPoolClient({
     type: "external_account",
-    audience: useVercelDefaultAudience
-      ? `//iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${poolId}/providers/${providerId}`
-      : gcpAudience,
+    audience: stsAudience,
     subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
     token_url: "https://sts.googleapis.com/v1/token",
     service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${serviceAccountEmail}:generateAccessToken`,
@@ -46,7 +47,7 @@ export function getVercelWifAuthClient(): IdentityPoolClient | null {
       getSubjectToken: () =>
         useVercelDefaultAudience
           ? getVercelOidcToken()
-          : getVercelOidcToken({ audience: gcpAudience }),
+          : getVercelOidcToken({ audience: jwtAudience }),
     },
   });
 

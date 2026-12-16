@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { Firestore } from "@google-cloud/firestore";
+import { getVercelWifAuthClient } from "./gcp-auth";
 import type { ComparisonDataset, QuotaStatus } from "./schema";
 
 const DAILY_IP_LIMIT = Math.max(1, Number(process.env.DAILY_IP_LIMIT ?? "2"));
@@ -26,24 +27,45 @@ function getFirestore(): Firestore | null {
   if (firestoreClient !== undefined) return firestoreClient;
 
   const projectId = process.env.GCP_PROJECT_ID?.trim();
+  const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim() || undefined;
+  const wifAuthClient = projectId ? getVercelWifAuthClient() : null;
   const clientEmail = process.env.GCP_CLIENT_EMAIL?.trim();
   const privateKey = process.env.GCP_PRIVATE_KEY?.replace(/\\n/g, "\n").trim();
 
-  if (!projectId || !clientEmail || !privateKey) {
+  if (!projectId) {
     firestoreClient = null;
     return null;
   }
 
   try {
-    firestoreClient = new Firestore({
-      projectId,
-      credentials: {
-        client_email: clientEmail,
-        private_key: privateKey,
-      },
-    });
+    if (wifAuthClient) {
+      firestoreClient = new Firestore({
+        projectId,
+        databaseId,
+        authClient: wifAuthClient,
+        preferRest: true,
+      });
+    } else if (clientEmail && privateKey) {
+      firestoreClient = new Firestore({
+        projectId,
+        databaseId,
+        credentials: {
+          client_email: clientEmail,
+          private_key: privateKey,
+        },
+        preferRest: true,
+      });
+    } else if (process.env.ENABLE_LOCAL_FIRESTORE === "true") {
+      firestoreClient = new Firestore({
+        projectId,
+        databaseId,
+        preferRest: true,
+      });
+    } else {
+      firestoreClient = null;
+    }
   } catch (err) {
-    console.warn("[CekDulu] Firestore init failed, falling back to memory:", err);
+    console.warn("[Otti] Firestore init failed, falling back to memory:", err);
     firestoreClient = null;
   }
 

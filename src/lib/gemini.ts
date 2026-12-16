@@ -1,4 +1,5 @@
 import { GoogleGenAI, type GenerateContentResponse } from "@google/genai";
+import { getVercelWifAuthClient } from "./gcp-auth";
 import {
   ComparisonDatasetSchema,
   PersonalRecommendationSchema,
@@ -384,6 +385,32 @@ function createGenAIClient(): {
 
   // Route 1: Vertex AI (directly consumes GCP $300 / Rp 5.45M Free Trial credits!)
   if (useVertex) {
+    // 1a. Keyless Vercel OIDC + GCP Workload Identity Federation (recommended for Vercel prod)
+    const wifAuthClient = projectId ? getVercelWifAuthClient() : null;
+    if (projectId && wifAuthClient) {
+      type GenAIAuthClient = NonNullable<
+        NonNullable<
+          NonNullable<
+            ConstructorParameters<typeof GoogleGenAI>[0]
+          >["googleAuthOptions"]
+        >["authClient"]
+      >;
+      return {
+        client: new GoogleGenAI({
+          vertexai: true,
+          project: projectId,
+          location,
+          googleAuthOptions: {
+            // Runtime-compatible IdentityPoolClient across google-auth-library v10/v11 private fields
+            authClient: wifAuthClient as unknown as GenAIAuthClient,
+            projectId,
+          },
+        }),
+        backend: "vertex",
+      };
+    }
+
+    // 1b. Static Service Account credentials (if org policy allows JSON keys)
     if (projectId && clientEmail && privateKey) {
       return {
         client: new GoogleGenAI({

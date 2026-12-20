@@ -10,6 +10,8 @@ import {
   mergeContenderIntoDataset,
 } from "./tco.ts";
 import { isOpenReadableUrl } from "./link-resolver.ts";
+import { PRESET_CARDS } from "./presets.ts";
+import { getAdaptiveSwatch } from "./swatch.ts";
 
 function makeItem(overrides: Partial<ProductItem>): ProductItem {
   return {
@@ -272,5 +274,19 @@ describe("tco deterministic math & calibration", () => {
     assert.equal(audited.items[0].scores.awet, 74);
     assert.equal(audited.items[0].coords.y, 26);
     assert.equal(audited.items[0].reality, "Buka Chrome + Figma langsung swap ke SSD.");
+  });
+
+  it("maps every preset cardBg and swatch to an adaptive dark-safe token", () => {
+    for (const card of PRESET_CARDS) {
+      const mapped = getAdaptiveSwatch(card.cardBg);
+      assert.ok(
+        mapped.startsWith("var(--"),
+        `Expected preset ${card.key} cardBg (${card.cardBg}) to map to a CSS token, got ${mapped}`
+      );
+    }
+    for (const hex of ["#DCE7F5", "#F3DCE0", "#F3E4B8", "#DDEBE4", "#EEF3FA", "#EDF5F1", "#FBF3F4"]) {
+      assert.ok(getAdaptiveSwatch(hex).startsWith("var(--"));
+    }
+    assert.equal(getAdaptiveSwatch("#ABCDEF"), "light-dark(#ABCDEF, #22262B)");
   });
 });

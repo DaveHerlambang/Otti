@@ -4,9 +4,16 @@ const SWATCH_TOKEN_MAP: Record<string, string> = {
   "#F3E4B8": "var(--swatch-ochre)",
   "#DDEBE4": "var(--swatch-sage)",
   "#EEF3FA": "var(--swatch-sky-soft)",
+  "#F0F5FC": "var(--swatch-sky-soft)",
+  "#EFF4FC": "var(--swatch-sky-soft)",
   "#FBF3F4": "var(--swatch-rose-soft)",
   "#EDF5F1": "var(--swatch-sage-soft)",
+  "#EFF7F3": "var(--swatch-sage-soft)",
+  "#FBF3DA": "var(--swatch-ochre)",
   "#F6F5F0": "var(--paper)",
+  "#FAF9F5": "var(--surface-2)",
+  "#FAFBFD": "var(--surface-winner)",
+  "#F8FBFF": "var(--surface-2)",
 };
 
 /**
@@ -15,5 +22,5 @@ const SWATCH_TOKEN_MAP: Record<string, string> = {
  */
 export function getAdaptiveSwatch(hex: string): string {
   const normalized = hex.trim().toUpperCase();
-  return SWATCH_TOKEN_MAP[normalized] ?? hex;
+  return SWATCH_TOKEN_MAP[normalized] ?? `light-dark(${normalized}, #22262B)`;
 }

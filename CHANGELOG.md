@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-20
+
+### Added
+- Two-Pass Agentic Compare pipeline (`generateComparisonTwoPassWithGemini` in `src/lib/gemini.ts`): Pass 1 Fact Researcher (`googleSearch` + optional `urlContext`) followed by Pass 2 Cynical Auditor (`0` extra search queries, JSON mode + light thinking budget) for sharper overclaim audits and faster time-to-first-cards.
+- Progressive Server-Sent Events endpoint `POST /api/compare/stream` streaming `stage`, `facts_ready`, and `audit_ready` events while preserving pre-stream HTTP 400/422/429 validation and 7-day Firestore caching.
+- Pure `mergeAuditIntoDataset()` helper in `src/lib/tco.ts` + unit test in `src/lib/tco.test.ts` guaranteeing Pass 2 never overrides deterministic `scores.hemat`, `coords.x`, or verified `citation` badges.
+- Progressive streaming UI in `CekDuluApp.tsx` and `ComparisonWorkspace.tsx` displaying real Pass 1 cards immediately alongside a live `Tahap 2/2` audit banner before hydrating the final verdict, `Bongkar` overclaims, Wildcard, and clarifier chips in place.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added

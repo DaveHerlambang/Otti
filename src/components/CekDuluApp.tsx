@@ -23,6 +23,7 @@ import {
 } from "./OttiPetOverlay";
 import { VipModal } from "./VipModal";
 import { PRESET_CARDS, PRESET_DATASETS, type PresetKey } from "@/lib/presets";
+import { APP_VERSION } from "@/lib/version";
 import type {
   CompareMeta,
   CompareResponse,
@@ -1240,9 +1241,17 @@ export function CekDuluApp() {
 
       <footer className="border-t-[1.5px] border-[#141B29] bg-white py-5 mt-8">
         <div className="max-w-[1120px] mx-auto px-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 text-[12.5px] text-[#4C5667]">
-          <span className="font-bold text-[#141B29]">
-            Otti · Si Kecil Anti-Ketipu Iklan
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-[#141B29]">
+              Otti · Si Kecil Anti-Ketipu Iklan
+            </span>
+            <span
+              title={`Versi aplikasi: v${APP_VERSION}`}
+              className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#F6F5F0] text-[#4C5667] border border-[#141B29]/30"
+            >
+              v{APP_VERSION}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <span>
               Next.js + TypeScript · Gemini AI + Google Search Grounding

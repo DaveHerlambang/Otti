@@ -1,7 +1,11 @@
 import crypto from "crypto";
 import { FieldValue, Firestore } from "@google-cloud/firestore";
 import { getVercelWifAuthClient } from "./gcp-auth";
-import type { ComparisonDataset, QuotaStatus } from "./schema";
+import {
+  ComparisonDatasetSchema,
+  type ComparisonDataset,
+  type QuotaStatus,
+} from "./schema";
 
 const DAILY_IP_LIMIT = Math.max(1, Number(process.env.DAILY_IP_LIMIT ?? "2"));
 const DAILY_GLOBAL_LIMIT = Math.max(
@@ -79,12 +83,38 @@ export function getStorageBackend(): "firestore" | "memory" {
   return getFirestore() ? "firestore" : "memory";
 }
 
-// In-memory store for local dev / zero-config startup
-const memoryCache = new Map<
-  string,
-  { dataset: ComparisonDataset; expiresAt: number }
->();
-const memoryCounters = new Map<string, number>();
+// In-memory store for local dev / zero-config startup (globalThis persists across HMR)
+const globalStore = globalThis as typeof globalThis & {
+  __ottiMemoryCache?: Map<string, { dataset: ComparisonDataset; expiresAt: number }>;
+  __ottiMemoryCounters?: Map<string, number>;
+  __ottiSharedComparisons?: Map<string, SharedComparisonRecord>;
+};
+
+const memoryCache =
+  globalStore.__ottiMemoryCache ??
+  (globalStore.__ottiMemoryCache = new Map<
+    string,
+    { dataset: ComparisonDataset; expiresAt: number }
+  >());
+const memoryCounters =
+  globalStore.__ottiMemoryCounters ??
+  (globalStore.__ottiMemoryCounters = new Map<string, number>());
+const memoryShared =
+  globalStore.__ottiSharedComparisons ??
+  (globalStore.__ottiSharedComparisons = new Map<
+    string,
+    SharedComparisonRecord
+  >());
+
+export interface SharedComparisonRecord {
+  id: string;
+  dataset: ComparisonDataset;
+  createdAt: string;
+}
+
+const SHARE_ID_RE = /^[a-zA-Z0-9_-]{6,16}$/;
+const DAILY_SHARE_IP_LIMIT = 20;
+const DAILY_SHARE_GLOBAL_LIMIT = 200;
 
 function getTodayKey(): string {
   // WIB (UTC+7) daily reset
@@ -308,4 +338,110 @@ export async function checkAndConsumeRecommendQuota(
 
   await Promise.all([incrementCounter(ipKey), incrementCounter(globalKey)]);
   return { allowed: true };
+}
+
+export async function checkAndConsumeShareQuota(
+  ip: string,
+  vipCode?: string | null
+): Promise<{
+  allowed: boolean;
+  reason?: "ip_limit" | "global_limit";
+}> {
+  if (isValidVipCode(vipCode)) {
+    return { allowed: true };
+  }
+
+  const day = getTodayKey();
+  const ipKey = `share_ip_${day}_${hashValue(ip || "unknown")}`;
+  const globalKey = `share_global_${day}`;
+
+  const [ipUsed, globalUsed] = await Promise.all([
+    getCounter(ipKey),
+    getCounter(globalKey),
+  ]);
+
+  if (globalUsed >= DAILY_SHARE_GLOBAL_LIMIT) {
+    return { allowed: false, reason: "global_limit" };
+  }
+  if (ipUsed >= DAILY_SHARE_IP_LIMIT) {
+    return { allowed: false, reason: "ip_limit" };
+  }
+
+  await Promise.all([incrementCounter(ipKey), incrementCounter(globalKey)]);
+  return { allowed: true };
+}
+
+function generateShareId(): string {
+  return crypto.randomBytes(6).toString("base64url").slice(0, 8);
+}
+
+/**
+ * Persists a permanent read-only comparison snapshot for `/c/[id]`.
+ * Stored in Firestore `comparisons` collection under `share_<id>` (no TTL expiry).
+ */
+export async function createSharedComparison(
+  dataset: ComparisonDataset
+): Promise<SharedComparisonRecord> {
+  const id = generateShareId();
+  const record: SharedComparisonRecord = {
+    id,
+    dataset,
+    createdAt: new Date().toISOString(),
+  };
+
+  const db = getFirestore();
+  if (db) {
+    try {
+      await db
+        .collection("comparisons")
+        .doc(`share_${id}`)
+        .set({
+          ...record,
+          isShared: true,
+        });
+      // Also mirror in memory for instant read-your-writes in dev
+      memoryShared.set(id, record);
+      return record;
+    } catch (err) {
+      console.warn("[Otti] Firestore share write error:", err);
+    }
+  }
+
+  memoryShared.set(id, record);
+  return record;
+}
+
+export async function getSharedComparison(
+  id: string
+): Promise<SharedComparisonRecord | null> {
+  if (!SHARE_ID_RE.test(id)) return null;
+
+  const db = getFirestore();
+  if (db) {
+    try {
+      const snap = await db.collection("comparisons").doc(`share_${id}`).get();
+      if (snap.exists) {
+        const raw = snap.data() as Partial<SharedComparisonRecord> | undefined;
+        const parsed = ComparisonDatasetSchema.safeParse(raw?.dataset);
+        if (parsed.success) {
+          return {
+            id,
+            dataset: parsed.data,
+            createdAt:
+              typeof raw?.createdAt === "string"
+                ? raw.createdAt
+                : new Date().toISOString(),
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("[Otti] Firestore share read error:", err);
+    }
+  }
+
+  const cached = memoryShared.get(id);
+  if (!cached) return null;
+  const parsed = ComparisonDatasetSchema.safeParse(cached.dataset);
+  if (!parsed.success) return null;
+  return { ...cached, dataset: parsed.data };
 }

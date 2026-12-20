@@ -253,6 +253,52 @@ export function ComparisonWorkspace({
     return "Demo lokal · isi GEMINI_API_KEY di .env.local";
   }, [meta]);
 
+  function renderCitationBadge(item: ProductItem, compact = false) {
+    if (!item.citation) return null;
+    const sources = dataset.sources ?? [];
+    const firstIdx = item.citation.sourceIndices[0];
+    const firstSource =
+      firstIdx !== undefined ? sources[firstIdx] : undefined;
+
+    if (item.citation.verified && firstSource) {
+      const nums = item.citation.sourceIndices
+        .map((idx) => `[${idx + 1}]`)
+        .join("");
+      return (
+        <a
+          href={firstSource.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Sumber terverifikasi: ${firstSource.title} (${firstSource.domain})`}
+          className={`inline-flex items-center gap-1 rounded-full border border-[#141B29] bg-[#DDEBE4] hover:bg-[#CBE2D6] text-[#174D3C] font-extrabold no-underline transition-colors ${
+            compact
+              ? "text-[9.5px] px-1.5 py-0.5"
+              : "text-[10.5px] px-2 py-0.5"
+          }`}
+        >
+          <Check className="w-2.5 h-2.5 stroke-[3] shrink-0" />
+          <span>Terverifikasi {nums}</span>
+        </a>
+      );
+    }
+
+    if (meta?.source === "gemini" || meta?.source === "cache") {
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border border-[#CBD3DF] bg-[#F6F5F0] text-[#4C5667] font-bold ${
+            compact
+              ? "text-[9.5px] px-1.5 py-0.5"
+              : "text-[10.5px] px-2 py-0.5"
+          }`}
+        >
+          Estimasi Otti
+        </span>
+      );
+    }
+
+    return null;
+  }
+
   function toggleClaim(id: string) {
     const opening = !openClaims[id];
     setOpenClaims((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -608,6 +654,16 @@ export function ComparisonWorkspace({
       {/* VIEW 1: SUMMARY CARDS */}
       {activeView === "cards" && (
         <>
+          {dataset.variantWarning && (
+            <div className="rounded-[14px] border-[1.5px] border-[#141B29] bg-[#F3E4B8] px-3.5 py-2.5 flex items-start gap-2.5 text-[12.5px] sm:text-[13.5px] leading-[1.45] text-[#3B2F10]">
+              <AlertTriangle className="w-4 h-4 text-[#9F3A4C] shrink-0 mt-0.5" />
+              <div>
+                <strong className="text-[#141B29]">Awas beda varian:</strong>{" "}
+                {dataset.variantWarning}
+              </div>
+            </div>
+          )}
+
           {/* Mobile (<md): Row-Aligned 2-Column Side-by-Side VS Cards (Zero horizontal scroll!) */}
           {mobileLeft && mobileRight && (
             <div data-otti-ledge className="md:hidden pop-box overflow-hidden">
@@ -682,6 +738,11 @@ export function ComparisonWorkspace({
                           {it.name}
                         </h3>
                       )}
+                      {it.variantAssumed && (
+                        <div className="text-[10.5px] font-semibold text-[#141B29]/75 leading-tight line-clamp-2">
+                          Patokan: {it.variantAssumed}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -709,13 +770,16 @@ export function ComparisonWorkspace({
                       >
                         {showRealCost ? it.realPrice : it.tagPrice}
                       </div>
-                      {fitBadge && (
-                        <span
-                          className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
-                        >
-                          {fitBadge.label}
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {renderCitationBadge(it, true)}
+                        {fitBadge && (
+                          <span
+                            className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
+                          >
+                            {fitBadge.label}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -808,9 +872,17 @@ export function ComparisonWorkspace({
                 {mobilePairItems.map(({ item: it }, colIdx) => (
                   <div
                     key={`minus-${colIdx}-${it.id}`}
-                    className="p-3 text-[12px] leading-[1.45] text-[#3B2F10]"
+                    className="p-3 space-y-2 text-[12px] leading-[1.45] text-[#3B2F10]"
                   >
-                    {it.minus}
+                    <div>{it.minus}</div>
+                    {it.longTermIssues && (
+                      <div className="pt-2 border-t border-[#141B29]/15 text-[11.5px] leading-[1.4]">
+                        <strong className="text-[#141B29]">
+                          Setelah 3–6 bulan:
+                        </strong>{" "}
+                        {it.longTermIssues}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -867,18 +939,26 @@ export function ComparisonWorkspace({
                     <h3 className="text-[18.5px] sm:text-[20px] font-extrabold leading-snug text-[#141B29]">
                       {it.name}
                     </h3>
+                    {it.variantAssumed && (
+                      <div className="text-[12px] font-semibold text-[#647084] mt-0.5">
+                        Patokan: {it.variantAssumed}
+                      </div>
+                    )}
                     <div className="mt-2 pt-2 border-t border-[#E2E5EB]">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="text-[12px] font-semibold text-[#647084]">
                           {showRealCost ? "Hitungan aslinya" : "Harga pajangan"}
                         </span>
-                        {fitBadge && (
-                          <span
-                            className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
-                          >
-                            {fitBadge.label}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {renderCitationBadge(it)}
+                          {fitBadge && (
+                            <span
+                              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
+                            >
+                              {fitBadge.label}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div
                         className={`text-[15.5px] font-extrabold mt-0.5 ${
@@ -941,13 +1021,55 @@ export function ComparisonWorkspace({
                   </button>
                 </div>
 
-                <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 text-[13.5px] leading-[1.5] text-[#3B2F10]">
-                  <strong>Awas, minusnya:</strong> {it.minus}
+                <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 space-y-2 text-[13.5px] leading-[1.5] text-[#3B2F10]">
+                  <div>
+                    <strong>Awas, minusnya:</strong> {it.minus}
+                  </div>
+                  {it.longTermIssues && (
+                    <div className="pt-2 border-t border-[#141B29]/20 text-[12.5px] leading-[1.45]">
+                      <strong className="text-[#141B29]">
+                        Setelah 3–6 bulan:
+                      </strong>{" "}
+                      {it.longTermIssues}
+                    </div>
+                  )}
                 </div>
               </article>
             );
           })}
           </div>
+
+          {/* Wildcard Banner: Only shown when all contenders are overpriced/weak for the tier */}
+          {dataset.sleeperPick && (
+            <div
+              data-otti-ledge
+              className="pop-box overflow-hidden bg-white"
+            >
+              <div className="px-4 sm:px-5 py-2.5 bg-[#DCE7F5] border-b-[1.5px] border-[#141B29] flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#1E40AF] text-white border border-[#141B29]">
+                  <Sparkles className="w-3 h-3" />
+                  WILDCARD OTTI · OPSI LEBIH WARAS
+                </span>
+                <span className="font-mono text-[12px] font-extrabold text-[#141B29] bg-white px-2.5 py-0.5 rounded-full border border-[#141B29]">
+                  {dataset.sleeperPick.approxPrice}
+                </span>
+              </div>
+              <div className="p-4 sm:p-5 space-y-1.5">
+                <div className="text-[16px] sm:text-[17.5px] font-extrabold text-[#141B29]">
+                  {dataset.sleeperPick.name}
+                </div>
+                <p className="text-[13.5px] sm:text-[14px] leading-[1.55] text-[#3B4454] m-0">
+                  {dataset.sleeperPick.whyBetter}
+                </p>
+                {dataset.sleeperPick.tradeoff && (
+                  <p className="text-[12.5px] leading-[1.45] text-[#647084] m-0 pt-1">
+                    <strong className="text-[#141B29]">Catatan jujur:</strong>{" "}
+                    {dataset.sleeperPick.tradeoff}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </>
       )}
 

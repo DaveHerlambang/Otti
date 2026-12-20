@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { ComparisonDatasetSchema, type ProductItem } from "./schema.ts";
+import {
+  calibrateCostMetrics,
+  computeItemCostBreakdown,
+  formatIdr,
+  mapGroundingSupportsToItems,
+} from "./tco.ts";
+
+function makeItem(overrides: Partial<ProductItem>): ProductItem {
+  return {
+    id: "item-1",
+    name: "Test Item",
+    swatch: "#DCE7F5",
+    tagPrice: "Rp 100.000",
+    realPrice: "Rp 100.000",
+    scores: { balanced: 80, hemat: 70, nyaman: 80, awet: 80 },
+    coords: { x: 50, y: 35 },
+    vibeLine: "Solid",
+    good: ["Bagus"],
+    minus: "Lumayan",
+    claim: "Klaim",
+    reality: "Realita",
+    rows: { a: "1", b: "2" },
+    ...overrides,
+  };
+}
+
+describe("tco deterministic math & calibration", () => {
+  it("formats IDR cleanly with dot separators", () => {
+    assert.equal(formatIdr(3166.7), "Rp 3.167");
+    assert.equal(formatIdr(2250000), "Rp 2.250.000");
+  });
+
+  it("computes skincare unit-cost deterministically in g and ml", () => {
+    const skintific = computeItemCostBreakdown(
+      { tagPriceIdr: 95000, netQty: 30, unit: "g" },
+      "skincare"
+    );
+    assert.equal(skintific?.effectiveCostIdr, 3167);
+    assert.equal(skintific?.costBasis, "unit");
+    assert.match(skintific?.computedUnitLabel ?? "", /Rp 3\.167\/g/);
+
+    const literBottle = computeItemCostBreakdown(
+      { tagPriceIdr: 100000, netQty: 1, unit: "liter" },
+      "skincare"
+    );
+    assert.equal(literBottle?.effectiveCostIdr, 100);
+    assert.match(literBottle?.computedUnitLabel ?? "", /Rp 100\/ml/);
+  });
+
+  it("computes kos monthly total including hidden extras", () => {
+    const kos = computeItemCostBreakdown(
+      { tagPriceIdr: 1800000, monthlyExtraIdr: 450000, unit: "bulan" },
+      "kos"
+    );
+    assert.equal(kos?.effectiveCostIdr, 2250000);
+    assert.equal(kos?.costBasis, "monthly");
+    assert.equal(
+      kos?.computedUnitLabel,
+      "Rp 2.250.000/bln (+Rp 450.000 ekstra)"
+    );
+  });
+
+  it("computes gadget with monthly battery cost as 12-month TCO, not /bln", () => {
+    const mouse = computeItemCostBreakdown(
+      { tagPriceIdr: 545000, monthlyExtraIdr: 5000 },
+      "gadget"
+    );
+    assert.equal(mouse?.effectiveCostIdr, 605000);
+    assert.equal(mouse?.costBasis, "total");
+    assert.equal(mouse?.computedUnitLabel, "Rp 605.000 (estimasi 1 thn)");
+  });
+
+  it("eliminates hemat vs coords.x contradictions across contenders", () => {
+    const g304 = makeItem({
+      id: "g304",
+      name: "Logitech G304",
+      costData: { tagPriceIdr: 499000, refillPriceIdr: 60000 },
+      scores: { balanced: 82, hemat: 80, nyaman: 80, awet: 78 },
+      coords: { x: 75, y: 35 },
+    });
+    const helios = makeItem({
+      id: "helios",
+      name: "Fantech Helios II",
+      costData: { tagPriceIdr: 583000 },
+      scores: { balanced: 86, hemat: 85, nyaman: 86, awet: 84 },
+      coords: { x: 60, y: 28 },
+    });
+
+    const calibrated = calibrateCostMetrics([g304, helios], "gadget");
+    const cG304 = calibrated[0];
+    const cHelios = calibrated[1];
+
+    // G304 effective cost (559k) < Helios (583k) -> G304 MUST have higher hemat AND higher x
+    assert.ok(cG304.scores.hemat > cHelios.scores.hemat);
+    assert.ok(cG304.coords.x > cHelios.coords.x);
+  });
+
+  it("maps groundingSupports to matching items without false positives", () => {
+    const items = [
+      makeItem({ id: "a", name: "Skintific 5X Ceramide Gel", tagPrice: "Rp 95.000" }),
+      makeItem({ id: "b", name: "Originote Hyalucera Moisturizer", tagPrice: "Rp 42.000" }),
+    ];
+    const sources = [
+      { title: "Skintific Official", url: "https://skintific.id/gel", domain: "skintific.id" },
+      { title: "Originote Store", url: "https://originote.id/moist", domain: "originote.id" },
+    ];
+    const rawMap = new Map<number, number>([
+      [0, 0],
+      [1, 1],
+    ]);
+    const supports = [
+      {
+        text: "Skintific 5X Ceramide Gel dijual sekitar Rp95.000 untuk 30g.",
+        chunkIndices: [0],
+      },
+    ];
+
+    const mapped = mapGroundingSupportsToItems(items, sources, supports, rawMap);
+    assert.equal(mapped[0].citation?.verified, true);
+    assert.deepEqual(mapped[0].citation?.sourceIndices, [0]);
+    assert.equal(mapped[1].citation?.verified, false);
+    assert.deepEqual(mapped[1].citation?.sourceIndices, []);
+  });
+
+  it("parses legacy v0.3.x Firestore cached datasets without breaking", () => {
+    const legacyV03 = {
+      tag: "Beauty · Cushion harian",
+      headline: "Cushion A vs B",
+      rowLabels: [
+        { key: "finish", label: "Finish" },
+        { key: "awet", label: "Awet" },
+      ],
+      items: [
+        makeItem({ id: "legacy-1", name: "Cushion A" }),
+        makeItem({ id: "legacy-2", name: "Cushion B" }),
+      ],
+    };
+
+    const parsed = ComparisonDatasetSchema.parse(legacyV03);
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.sleeperPick, undefined);
+    assert.equal(parsed.variantWarning, undefined);
+  });
+});

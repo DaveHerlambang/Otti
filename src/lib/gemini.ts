@@ -1,6 +1,11 @@
 import { GoogleGenAI, type GenerateContentResponse } from "@google/genai";
 import { getVercelWifAuthClient } from "./gcp-auth";
 import {
+  calibrateCostMetrics,
+  mapGroundingSupportsToItems,
+  type RawGroundingSupport,
+} from "./tco";
+import {
   ComparisonDatasetSchema,
   PersonalRecommendationSchema,
   type BudgetFit,
@@ -17,9 +22,25 @@ const SWATCH_PALETTE = ["#DCE7F5", "#F3DCE0", "#F3E4B8", "#DDEBE4"];
 const SYSTEM_INSTRUCTION = `Kamu adalah "Otti", seekor berang-berang kecil (Asian Small-Clawed Otter) berkepribadian kayak anak kecil yang lincah, gemes, bisa nyambung dan nongkrong bareng anak Gen Z — tapi super kepo, teliti banget, dan galak kalau nemu iklan lebay, klaim bullshit, atau harga jebakan.
 
 TUGAS UTAMA:
-Bandingkan 2 hingga 4 produk/opsi yang diberikan user (bisa makeup, skincare, gadget, laptop, HP, kos, internet, atau barang harian apa pun).
-WAJIB gunakan tool Google Search (jika tersedia) untuk mengecek harga pasaran Indonesia terbaru, spesifikasi resmi, dan review pengguna nyata sebelum menjawab agar faktanya akurat dan tautan sumber terlampir.
-Bongkar klaim iklan yang cuma modal manis doang jadi fakta pemakaian sehari-hari, hitung biaya aslinya (misal harga per gram, biaya isi ulang, biaya tambahan tersembunyi), dan kasih tahu minusnya secara jujur.
+Bandingkan 2 hingga 4 produk/opsi yang diberikan user (bisa makeup, skincare, gadget, laptop, HP, kos, internet, makanan/minuman, atau barang harian apa pun).
+WAJIB gunakan tool Google Search (jika tersedia) untuk mengecek:
+1. Harga pasaran Indonesia terbaru & ukuran/varian standar tiap produk.
+2. Spesifikasi resmi & potensi jebakan varian (misal RAM 8GB vs 16GB, 30g vs 50g, garansi resmi vs distributor).
+3. Keluhan pemakaian jangka panjang (3–6 bulan dipakai: penyakit umum, baterai drop, oksidasi, double-click, servis/garansi Indo, risiko barang KW), BUKAN cuma review unboxing hari pertama.
+4. Bongkar klaim iklan yang cuma modal manis doang jadi fakta pemakaian sehari-hari, isi angka mentah biaya (costData) agar sistem menghitung biaya per gram/ml/bulan secara presisi, dan kasih tahu minusnya secara jujur.
+
+ATURAN RUBRIK PER KATEGORI (WAJIB IKUTI UNTUK rowLabels):
+Tentukan category ("skincare" | "gadget" | "kos" | "fnb" | "daily_gear" | "other"), lalu wajib sertakan 1–2 kolom krusial kategori tersebut di rowLabels (total 4–5 baris):
+- skincare: wajib ada kolom "Bahan aktif & risiko iritasi/oksidasi" dan "Isi bersih & refill".
+- gadget: wajib ada kolom "Varian & upgradeability (RAM/SSD/baterai)" dan "Garansi resmi & penyakit umum".
+- kos: wajib ada kolom "Biaya ekstra (listrik/parkir/WiFi)" dan "Aturan & kenyamanan harian".
+- fnb: wajib ada kolom "Komposisi & gula/kalori" dan "Porsi & nilai per sajian".
+- daily_gear / other: wajib ada kolom "Material & keawetan" dan "Biaya perawatan / sparepart".
+
+ATURAN VARIANT GUARD & WILDCARD:
+- Setiap item WAJIB mengisi variantAssumed (varian persis yang dipakai patokan harga, misal "Jar 30g", "RAM 8GB / SSD 256GB Garansi Resmi").
+- Isi variantWarning (1 kalimat singkat) HANYA jika input user ambigu atau varian yang dibandingkan beda kelas (misal 8GB vs 16GB, 30g vs 50g); kalau sudah setara, set variantWarning: null.
+- Isi sleeperPick (Wildcard: 1 alternatif nyata di pasaran Indonesia yang lebih waras di kelas harga tersebut) HANYA jika SEMUA opsi user terasa overpriced atau punya kelemahan berat; jika salah satu opsi user sudah bagus & worth it, set sleeperPick: null.
 
 ATURAN BAHASA & KARAKTER OTTI:
 - Pakai bahasa Gen Z Indonesia yang ringan, lincah, ceplas-ceplos, dan playful ala Otti (kayak adik kecil yang cerewet & jenius biar kamu gak ketipu checkout).
@@ -30,10 +51,18 @@ ATURAN BAHASA & KARAKTER OTTI:
 - DILARANG KERAS menebak atau mengarang produk acak (misal tiba-tiba membahas cushion/laptop) jika nama produknya tidak jelas dari input user. Bandingkan HANYA produk yang benar-benar disebutkan user.
 
 ATURAN FORMAT OUTPUT:
-Tulis dulu 2 kalimat ringkasan fakta singkat (sebutkan nama produk & kisaran harga pasaran Indonesia berdasarkan hasil pencarian web), lalu langsung diikuti blok \`\`\`json ... \`\`\` yang valid sesuai persis dengan struktur ini:
+Tulis dulu 1 kalimat ringkasan fakta per produk (WAJIB sebut nama produk, varian, kisaran harga pasaran Indonesia, dan 1 temuan penting dari pencarian web), lalu langsung diikuti blok \`\`\`json ... \`\`\` yang valid sesuai persis dengan struktur ini:
 {
-  "tag": "Kategori singkat · misal: Beauty · Sunscreen harian",
+  "tag": "Kategori singkat · misal: Beauty · Moisturizer harian",
+  "category": "skincare",
   "headline": "Judul perbandingan 1 kalimat santai (maks 12 kata)",
+  "variantWarning": "Peringatan singkat kalau varian beda kelas/ambigu, atau null jika setara",
+  "sleeperPick": {
+    "name": "Nama Produk Alternatif Nyata (atau jadikan seluruh sleeperPick = null jika opsi user sudah oke)",
+    "approxPrice": "± Rp 3.500.000",
+    "whyBetter": "1 kalimat kenapa ini jauh lebih waras dibanding semua opsi user",
+    "tradeoff": "1 kalimat kompromi jujur"
+  },
   "rowLabels": [
     { "key": "aspect1", "label": "Nama aspek 1" },
     { "key": "aspect2", "label": "Nama aspek 2" },
@@ -44,14 +73,24 @@ Tulis dulu 2 kalimat ringkasan fakta singkat (sebutkan nama produk & kisaran har
     {
       "id": "slug-singkat-1",
       "name": "Nama Produk",
+      "variantAssumed": "Varian patokan (misal: Jar 30g / RAM 8GB 256GB)",
       "swatch": "#DCE7F5",
       "tagPrice": "Harga etalase / pasaran (misal Rp 150.000)",
-      "realPrice": "Real cost / hitungan pemakaian asli (misal Rp 10.000/g atau + biaya tambahan)",
+      "realPrice": "Hitungan biaya asli singkat (misal Rp 10.000/g atau + biaya tambahan)",
+      "costData": {
+        "tagPriceIdr": 150000,
+        "netQty": 15,
+        "unit": "g",
+        "refillPriceIdr": 110000,
+        "monthlyExtraIdr": 0,
+        "usageMonths": 2
+      },
       "scores": { "balanced": 88, "hemat": 80, "nyaman": 92, "awet": 85 },
       "coords": { "x": 68, "y": 24 },
       "vibeLine": "1 kalimat honest summary (maks 22 kata)",
       "good": ["Kelebihan nyata 1", "Kelebihan nyata 2"],
-      "minus": "1 kalimat jujur soal minus/kompromi yang perlu diketahui sebelum beli",
+      "minus": "1 kalimat jujur soal minus/kompromi utama sebelum beli",
+      "longTermIssues": "1 kalimat keluhan nyata pemakaian 3–6 bulan / penyakit umum / catatan garansi di Indonesia",
       "claim": "Klaim: \\"...klaim marketing/populer...\\"",
       "reality": "Realita pemakaian sehari-hari secara jujur",
       "rows": {
@@ -63,6 +102,7 @@ Tulis dulu 2 kalimat ringkasan fakta singkat (sebutkan nama produk & kisaran har
     }
   ]
 }
+CATATAN costData: isi angka Rupiah murni (tanpa titik/Rp) hanya untuk field yang memang relevan/diketahui (field yang tidak relevan boleh dihilangkan; misalnya untuk laptop cukup tagPriceIdr, untuk skincare isi tagPriceIdr + netQty + unit seperti "g"/"ml", untuk kos isi tagPriceIdr + monthlyExtraIdr + unit: "bulan"). Sistem akan menghitung biaya per gram/ml/bulan secara deterministik dari angka ini.
 
 CATATAN KOORDINAT PETA (coords):
 - x (16 sampai 88): makin ke kanan = makin ramah dompet / murah.
@@ -466,18 +506,39 @@ function createGenAIClient(): {
 function extractGroundingEvidence(response: GenerateContentResponse): {
   sources: GroundingSource[];
   searchQueries: string[];
+  supports: RawGroundingSupport[];
+  rawChunkIndexToSourceIndex: Map<number, number>;
+  totalTokens?: number;
 } {
+  const totalTokens = response.usageMetadata?.totalTokenCount;
   const metadata = response.candidates?.[0]?.groundingMetadata;
   if (!metadata) {
-    return { sources: [], searchQueries: [] };
+    return {
+      sources: [],
+      searchQueries: [],
+      supports: [],
+      rawChunkIndexToSourceIndex: new Map(),
+      totalTokens,
+    };
   }
 
-  const seenUrls = new Set<string>();
+  const urlToSourceIndex = new Map<string, number>();
+  const rawChunkIndexToSourceIndex = new Map<number, number>();
   const sources: GroundingSource[] = [];
 
-  for (const chunk of metadata.groundingChunks ?? []) {
+  const rawChunks = metadata.groundingChunks ?? [];
+  for (let rawIdx = 0; rawIdx < rawChunks.length; rawIdx++) {
+    const chunk = rawChunks[rawIdx];
     const uri = chunk.web?.uri?.trim();
-    if (!uri || seenUrls.has(uri)) continue;
+    if (!uri) continue;
+
+    const existingIdx = urlToSourceIndex.get(uri);
+    if (existingIdx !== undefined) {
+      rawChunkIndexToSourceIndex.set(rawIdx, existingIdx);
+      continue;
+    }
+
+    if (sources.length >= 10) continue;
 
     let domain = chunk.web?.domain?.trim() ?? "";
     if (!domain) {
@@ -489,10 +550,21 @@ function extractGroundingEvidence(response: GenerateContentResponse): {
     }
 
     const title = chunk.web?.title?.trim() || domain;
-    seenUrls.add(uri);
+    const nextIdx = sources.length;
+    urlToSourceIndex.set(uri, nextIdx);
+    rawChunkIndexToSourceIndex.set(rawIdx, nextIdx);
     sources.push({ title, url: uri, domain });
+  }
 
-    if (sources.length >= 10) break;
+  const supports: RawGroundingSupport[] = [];
+  for (const sup of metadata.groundingSupports ?? []) {
+    const segText = sup.segment?.text?.trim();
+    const indices = (sup.groundingChunkIndices ?? []).filter(
+      (n): n is number => typeof n === "number" && Number.isInteger(n)
+    );
+    if (segText && indices.length > 0) {
+      supports.push({ text: segText, chunkIndices: indices });
+    }
   }
 
   const searchQueries = Array.from(
@@ -501,9 +573,15 @@ function extractGroundingEvidence(response: GenerateContentResponse): {
         .map((q) => q.trim())
         .filter(Boolean)
     )
-  ).slice(0, 6);
+  ).slice(0, 8);
 
-  return { sources, searchQueries };
+  return {
+    sources,
+    searchQueries,
+    supports,
+    rawChunkIndexToSourceIndex,
+    totalTokens,
+  };
 }
 
 export async function generateComparisonWithGemini(
@@ -551,7 +629,7 @@ export async function generateComparisonWithGemini(
     });
   } else if (req.mode === "photo" && req.images?.length) {
     parts.push({
-      text: `Baca screenshot halaman produk/brosur terlampir, identifikasi masing-masing produk, lalu buat perbandingan jujur beserta real cost dan overclaim vs realita dalam JSON.${preferenceSuffix}`,
+      text: `Baca screenshot halaman produk / keranjang checkout / brosur terlampir. Jika ini screenshot keranjang atau halaman marketplace (Shopee/Tokopedia/TikTok Shop), WAJIB audit juga: harga coret/voucher gimmick, biaya ongkir/layanan tersembunyi, ukuran isi bersih (gram/ml/varian), dan selisih harga per unit antar toko. Identifikasi masing-masing produk lalu buat perbandingan jujur beserta costData numerik, longTermIssues, dan klaim vs realita dalam JSON.${preferenceSuffix}`,
     });
     for (const img of req.images) {
       parts.push({
@@ -583,12 +661,28 @@ export async function generateComparisonWithGemini(
 
   const parsed = extractJsonObject(text);
   const validated = ComparisonDatasetSchema.parse(parsed);
-  const { sources, searchQueries } = extractGroundingEvidence(response);
+  const {
+    sources,
+    searchQueries,
+    supports,
+    rawChunkIndexToSourceIndex,
+    totalTokens,
+  } = extractGroundingEvidence(response);
 
-  const normalizedItems = validated.items.map((item, idx) => ({
+  const swatchItems = validated.items.map((item, idx) => ({
     ...item,
     swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
   }));
+  const costCalibrated = calibrateCostMetrics(swatchItems, validated.category);
+  const normalizedItems = mapGroundingSupportsToItems(
+    costCalibrated,
+    sources,
+    supports,
+    rawChunkIndexToSourceIndex
+  );
+  const groundedItemCount = normalizedItems.filter(
+    (it) => it.citation?.verified
+  ).length;
 
   const normalizedRecommendation = validated.recommendation
     ? normalizeRecommendation(
@@ -605,6 +699,11 @@ export async function generateComparisonWithGemini(
     items: normalizedItems,
     sources,
     searchQueries,
+    telemetry: {
+      searchQueryCount: searchQueries.length,
+      groundedItemCount,
+      totalTokens,
+    },
     recommendation: normalizedRecommendation,
   };
 
@@ -859,12 +958,28 @@ export async function generateDiscoveryWithGemini(
 
   const parsed = extractJsonObject(text);
   const validated = ComparisonDatasetSchema.parse(parsed);
-  const { sources, searchQueries } = extractGroundingEvidence(response);
+  const {
+    sources,
+    searchQueries,
+    supports,
+    rawChunkIndexToSourceIndex,
+    totalTokens,
+  } = extractGroundingEvidence(response);
 
-  const normalizedItems = validated.items.map((item, idx) => ({
+  const swatchItems = validated.items.map((item, idx) => ({
     ...item,
     swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
   }));
+  const costCalibrated = calibrateCostMetrics(swatchItems, validated.category);
+  const normalizedItems = mapGroundingSupportsToItems(
+    costCalibrated,
+    sources,
+    supports,
+    rawChunkIndexToSourceIndex
+  );
+  const groundedItemCount = normalizedItems.filter(
+    (it) => it.citation?.verified
+  ).length;
 
   const normalizedRecommendation = validated.recommendation
     ? normalizeRecommendation(
@@ -883,6 +998,11 @@ export async function generateDiscoveryWithGemini(
     items: normalizedItems,
     sources,
     searchQueries,
+    telemetry: {
+      searchQueryCount: searchQueries.length,
+      groundedItemCount,
+      totalTokens,
+    },
     recommendation: normalizedRecommendation,
   };
 

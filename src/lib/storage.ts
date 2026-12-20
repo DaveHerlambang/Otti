@@ -123,7 +123,7 @@ export function buildCacheKey(parts: {
     customPriority: (parts.customPriority ?? "").trim().toLowerCase(),
     maxBudget: (parts.maxBudget ?? "").trim().toLowerCase(),
   });
-  return "cmp_" + hashValue(normalized);
+  return "cmp_v2_" + hashValue(normalized);
 }
 
 export async function getCachedComparison(

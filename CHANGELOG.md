@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-20
+
+### Added
+- Permanent shareable comparison snapshots (`/c/[id]`) persisted in Cloud Firestore via `POST /api/share` with interactive read-only viewing (`Cards`, `Tabel`, `Map`, vibe switchers, `Bongkar` drawers) and friendly `not-found.tsx` handling.
+- Dynamic `1200×630` Pop-Bento OpenGraph & Twitter preview cards per comparison (`/c/[id]/opengraph-image`, `/c/[id]/twitter-image`).
+- Direct full-report portrait infographic PNG download (`Simpan PNG` via `GET /api/share/[id]/card`) featuring winner verdict, contender breakdown, pros/minus, 3–6 month issues, `Bongkar Iklan vs Aslinya`, score pills, and optional personal recommendation / Wildcard.
+- Single-source live version badge (`v1.0.0`, synced directly from `package.json` via `src/lib/version.ts`) displayed in the footer across `/` and `/c/[id]`.
+
+### Changed
+- Promoted Otti to stable production release `v1.0.0`, renamed package metadata from `cekdulu` to `otti`, and updated `README.md` to reflect the complete Smart Compare architecture.
+
+### Removed
+- Deleted unused Next.js starter SVGs (`file.svg`, `globe.svg`, `next.svg`, `vercel.svg`, `window.svg`) from `public/`.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

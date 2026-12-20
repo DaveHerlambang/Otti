@@ -36,6 +36,7 @@ import type {
   RecommendResponse,
   VibeKey,
 } from "@/lib/schema";
+import { getAdaptiveSwatch } from "@/lib/swatch";
 
 type ViewMode = "cards" | "rows" | "map";
 
@@ -1194,7 +1195,7 @@ export function ComparisonWorkspace({
                   return (
                     <div
                       key={`${side}-${it.id}`}
-                      style={{ background: it.swatch }}
+                      style={{ background: getAdaptiveSwatch(it.swatch) }}
                       className={`p-3 space-y-2 ${
                         colIdx === 0 ? "pr-3.5" : "pl-3.5"
                       }`}
@@ -1409,13 +1410,13 @@ export function ComparisonWorkspace({
                 key={it.id}
                 data-otti-ledge
                 className={`pop-box pop-lift p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
-                  isTop ? "!bg-[#FAFBFD]" : ""
+                  isTop ? "pop-box-winner" : ""
                 }`}
               >
                 <div className="space-y-3.5 sm:space-y-4">
                   <div
                     className="h-16 sm:h-20 rounded-[13px] sm:rounded-[14px] border-[1.5px] border-[#141B29] p-3 sm:p-3.5 flex items-start justify-between gap-2"
-                    style={{ background: it.swatch }}
+                    style={{ background: getAdaptiveSwatch(it.swatch) }}
                   >
                     <span
                       className={`text-[11px] sm:text-[11.5px] font-extrabold px-2.5 sm:px-3 py-0.5 rounded-full border border-[#141B29] ${
@@ -1613,7 +1614,7 @@ export function ComparisonWorkspace({
                   return (
                     <div
                       key={`tbl-head-${side}-${it.id}`}
-                      style={{ background: it.swatch }}
+                      style={{ background: getAdaptiveSwatch(it.swatch) }}
                       className={`p-2.5 space-y-2 ${
                         colIdx === 0 ? "pr-4" : "pl-4"
                       }`}
@@ -1873,7 +1874,7 @@ export function ComparisonWorkspace({
             <div className="space-y-3.5 sm:space-y-4">
               <div
                 className="rounded-[13px] sm:rounded-[14px] border-[1.5px] border-[#141B29] p-3.5 sm:p-4 flex justify-between items-center gap-2"
-                style={{ background: activeMapItem.swatch }}
+                style={{ background: getAdaptiveSwatch(activeMapItem.swatch) }}
               >
                 <span className="text-[12.5px] sm:text-[13px] font-extrabold">
                   Match {getItemScore(activeMapItem)}%
@@ -2214,7 +2215,7 @@ export function ComparisonWorkspace({
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          style={{ background: opt.swatch }}
+                          style={{ background: getAdaptiveSwatch(opt.swatch) }}
                           className="w-10 h-10 rounded-[11px] border-[1.5px] border-[#141B29] font-extrabold text-[13px] text-[#141B29] flex items-center justify-center shrink-0"
                         >
                           #{oi + 1}

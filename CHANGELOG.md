@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-20
+
+### Added
+- Deep URL reading via Vertex AI `urlContext` alongside `googleSearch` for open, non-gated brand/store/review URLs (`src/lib/link-resolver.ts`, `src/lib/gemini.ts`).
+- Incremental contender addition (`+ Tambah penantang`, up to 4 items) via `POST /api/compare/add` with `mergeContenderIntoDataset()` preserving existing citation indices and recalibrating TCO across all items.
+- 1-tap Smart Clarifier chips (`clarifierQuestions`) to sharpen recommendations via `/api/recommend` with zero extra search queries.
+- Bounded 3-turn follow-up Q&A (`Tanya lanjutan ke Otti`) via `POST /api/compare/ask` with WhatsApp-style thinking indicator (`Otti lagi mikir • • •`) and typewriter reveal animation.
+- Unit tests for `mergeContenderIntoDataset()` and `isOpenReadableUrl()` in `src/lib/tco.test.ts`.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

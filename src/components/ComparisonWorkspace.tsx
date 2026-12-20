@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   Globe,
   Loader2,
@@ -16,6 +17,7 @@ import {
   Plus,
   Search,
   Send,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Wallet,
@@ -69,6 +71,8 @@ interface ComparisonWorkspaceProps {
   initialBudget?: string;
   vipCode?: string | null;
   isAuditing?: boolean;
+  readOnly?: boolean;
+  sharedId?: string;
   onDatasetChange?: (next: ComparisonDataset) => void;
   onOttiReact?: (tag: "bs_alert" | "celebrate", bubble?: string) => void;
 }
@@ -80,6 +84,8 @@ export function ComparisonWorkspace({
   initialBudget = "",
   vipCode = null,
   isAuditing = false,
+  readOnly = false,
+  sharedId,
   onDatasetChange,
   onOttiReact,
 }: ComparisonWorkspaceProps) {
@@ -130,6 +136,109 @@ export function ComparisonWorkspace({
     visibleChars: number;
   } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
+
+  // Phase 4: Permanent share link (/c/[id]) + Direct PNG card download
+  const [isSharing, setIsSharing] = useState(false);
+  const [sharePath, setSharePath] = useState<string | null>(
+    sharedId ? `/c/${sharedId}` : null
+  );
+  const [shareCopied, setShareCopied] = useState(false);
+  const [isDownloadingPng, setIsDownloadingPng] = useState(false);
+  const [pngSaved, setPngSaved] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  async function ensureSharePath(): Promise<string | null> {
+    if (sharePath) return sharePath;
+    if (sharedId) return `/c/${sharedId}`;
+
+    const snapshot: ComparisonDataset = recommendation
+      ? { ...dataset, recommendation }
+      : dataset;
+    const res = await fetch("/api/share", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(vipCode ? { "x-vip-code": vipCode } : {}),
+      },
+      body: JSON.stringify({
+        dataset: snapshot,
+        vipCode: vipCode ?? undefined,
+      }),
+    });
+    const json = (await res.json()) as {
+      id?: string;
+      url?: string;
+      error?: string;
+    };
+    if (!res.ok || !json.url) {
+      setShareError(
+        json.error || "Gagal bikin link share permanen. Coba ulang ya."
+      );
+      return null;
+    }
+    setSharePath(json.url);
+    return json.url;
+  }
+
+  async function handleShareComparison() {
+    if (isSharing || isAuditing) return;
+    setShareError(null);
+    setIsSharing(true);
+    try {
+      const targetPath = await ensureSharePath();
+      if (!targetPath) return;
+      const fullUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}${targetPath}`
+          : targetPath;
+      try {
+        await navigator.clipboard?.writeText(fullUrl);
+        setShareCopied(true);
+        window.setTimeout(() => setShareCopied(false), 2600);
+      } catch {
+        setShareCopied(false);
+      }
+      onOttiReact?.("celebrate", "Link share siap! Tinggal lempar ke temenmu!");
+    } catch {
+      setShareError("Koneksi lagi putus, gagal bikin link share.");
+    } finally {
+      setIsSharing(false);
+    }
+  }
+
+  async function handleDownloadPng() {
+    if (isDownloadingPng || isAuditing) return;
+    setShareError(null);
+    setIsDownloadingPng(true);
+    try {
+      const targetPath = await ensureSharePath();
+      if (!targetPath) return;
+
+      const slug = targetPath.split("/").pop() || "compare";
+      const res = await fetch(`/api/share/${slug}/card`);
+      if (!res.ok) {
+        setShareError("Gagal bikin gambar PNG. Coba klik lagi ya.");
+        return;
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `otti-laporan-${slug}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+
+      setPngSaved(true);
+      window.setTimeout(() => setPngSaved(false), 2600);
+      onOttiReact?.("celebrate", "Kartu PNG udah tersimpan — siap posting!");
+    } catch {
+      setShareError("Koneksi lagi putus, gagal simpan gambar PNG.");
+    } finally {
+      setIsDownloadingPng(false);
+    }
+  }
 
   useEffect(() => {
     if (!typingState) return;
@@ -219,6 +328,7 @@ export function ComparisonWorkspace({
       }
 
       setOverrideRec(json.recommendation);
+      setSharePath(null);
       setRecLatencyMs(json.meta.latencyMs);
       setUserPickedVibe("custom");
       setCustomPanelOpen(false);
@@ -290,6 +400,7 @@ export function ComparisonWorkspace({
       }
 
       onDatasetChange?.(json.dataset);
+      setSharePath(null);
       setOverrideRec(null);
       if (activeVibe === "custom") setUserPickedVibe("balanced");
       setNewCandidateInput("");
@@ -529,7 +640,82 @@ export function ComparisonWorkspace({
                   <span>{dataset.sources?.length} sumber web</span>
                 </a>
               )}
+              {!readOnly && !isAuditing && (
+                <button
+                  type="button"
+                  onClick={handleShareComparison}
+                  disabled={isSharing}
+                  className={`inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#141B29] cursor-pointer transition-colors ${
+                    shareCopied
+                      ? "bg-[#DDEBE4] text-[#174D3C]"
+                      : "bg-[#F3E4B8] hover:bg-[#EDDA9E] text-[#141B29]"
+                  }`}
+                >
+                  {isSharing ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : shareCopied ? (
+                    <Check className="w-3 h-3 stroke-[3]" />
+                  ) : (
+                    <Share2 className="w-3 h-3" />
+                  )}
+                  <span>
+                    {isSharing
+                      ? "Bikin link..."
+                      : shareCopied
+                        ? "Link disalin!"
+                        : sharePath
+                          ? "Salin link share"
+                          : "Bagikan"}
+                  </span>
+                </button>
+              )}
+              {!isAuditing && (
+                <button
+                  type="button"
+                  onClick={handleDownloadPng}
+                  disabled={isDownloadingPng}
+                  className={`inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#141B29] cursor-pointer transition-colors ${
+                    pngSaved
+                      ? "bg-[#DDEBE4] text-[#174D3C]"
+                      : "bg-white hover:bg-[#DCE7F5] text-[#141B29]"
+                  }`}
+                >
+                  {isDownloadingPng ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : pngSaved ? (
+                    <Check className="w-3 h-3 stroke-[3]" />
+                  ) : (
+                    <Download className="w-3 h-3" />
+                  )}
+                  <span>
+                    {isDownloadingPng
+                      ? "Nyiapin PNG..."
+                      : pngSaved
+                        ? "PNG tersimpan!"
+                        : "Simpan PNG"}
+                  </span>
+                </button>
+              )}
             </div>
+            {sharePath && !readOnly && (
+              <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-[10px] border border-[#141B29] bg-[#F6F5F0] px-2.5 py-1 text-[11.5px] font-semibold text-[#141B29] fade-in">
+                <span className="font-mono text-[#1E40AF]">{sharePath}</span>
+                <a
+                  href={sharePath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-extrabold text-[#141B29] hover:text-[#1E40AF] underline"
+                >
+                  <span>Buka</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+            {shareError && (
+              <div className="mt-2 text-[12px] font-bold text-[#9F3A4C]">
+                {shareError}
+              </div>
+            )}
             <h2 className="text-[20px] sm:text-[28px] font-extrabold leading-[1.2] tracking-tight mt-2 text-[#141B29]">
               {dataset.headline}
             </h2>
@@ -603,29 +789,31 @@ export function ComparisonWorkspace({
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                setAddPanelOpen(false);
-                if (recommendation && activeVibe !== "custom") {
-                  setUserPickedVibe("custom");
-                  setCustomPanelOpen(false);
-                } else {
-                  setCustomPanelOpen((prev) => !prev);
-                }
-              }}
-              className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                activeVibe === "custom" || customPanelOpen
-                  ? "bg-[#1E40AF] text-white"
-                  : "bg-[#F3E4B8] text-[#3B2F10] hover:bg-[#EDDA9E]"
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>
-                {recommendation ? "Custom & budget" : "+ Custom & budget"}
-              </span>
-            </button>
-            {dataset.items.length < 4 && onDatasetChange && (
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddPanelOpen(false);
+                  if (recommendation && activeVibe !== "custom") {
+                    setUserPickedVibe("custom");
+                    setCustomPanelOpen(false);
+                  } else {
+                    setCustomPanelOpen((prev) => !prev);
+                  }
+                }}
+                className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                  activeVibe === "custom" || customPanelOpen
+                    ? "bg-[#1E40AF] text-white"
+                    : "bg-[#F3E4B8] text-[#3B2F10] hover:bg-[#EDDA9E]"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>
+                  {recommendation ? "Custom & budget" : "+ Custom & budget"}
+                </span>
+              </button>
+            )}
+            {!readOnly && dataset.items.length < 4 && onDatasetChange && (
               <button
                 type="button"
                 onClick={() => {
@@ -722,7 +910,10 @@ export function ComparisonWorkspace({
         )}
 
         {/* Smart Clarifier Chips (1-tap verdict sharpening, 0 extra search queries) */}
-        {(dataset.clarifierQuestions?.length ?? 0) > 0 && !customPanelOpen && !addPanelOpen && (
+        {!readOnly &&
+          (dataset.clarifierQuestions?.length ?? 0) > 0 &&
+          !customPanelOpen &&
+          !addPanelOpen && (
           <div className="pt-3 border-t border-[#E2E5EB] flex flex-wrap items-center gap-2">
             <span className="text-[12px] font-bold text-[#4C5667]">
               Biar makin pas, kondisi kamu yang mana?
@@ -1719,6 +1910,7 @@ export function ComparisonWorkspace({
       )}
 
       {/* BOUNDED FOLLOW-UP Q&A ("Tanya Lanjutan ke Otti", max 3 turns, 0 search queries) */}
+      {!readOnly && (
       <div data-otti-ledge className="pop-box overflow-hidden bg-white">
         <button
           type="button"
@@ -1871,6 +2063,7 @@ export function ComparisonWorkspace({
           </div>
         )}
       </div>
+      )}
 
       {/* VERIFIED WEB SOURCES / CITATIONS PANEL */}
       <div

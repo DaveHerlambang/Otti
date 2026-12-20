@@ -1,5 +1,6 @@
 import type {
   CategoryKey,
+  ComparisonDataset,
   CostBreakdown,
   GroundingSource,
   ItemCitation,
@@ -364,4 +365,96 @@ export function mapGroundingSupportsToItems(
       citation,
     };
   });
+}
+
+/**
+ * Merges a newly researched contender into an existing comparison dataset:
+ * - Deduplicates `id` and appends with a fresh swatch
+ * - Merges new `sources` without shifting existing items' citation indices
+ * - Re-calibrates deterministic TCO (`hemat` + `coords.x`) across all items
+ */
+export function mergeContenderIntoDataset(params: {
+  dataset: ComparisonDataset;
+  newItem: ProductItem;
+  newSources: GroundingSource[];
+  newSupports: RawGroundingSupport[];
+  rawChunkIndexToNewSourceIndex: Map<number, number>;
+  newSearchQueries?: string[];
+  swatch: string;
+}): { dataset: ComparisonDataset; addedItemId: string } {
+  const {
+    dataset,
+    newItem,
+    newSources,
+    newSupports,
+    rawChunkIndexToNewSourceIndex,
+    newSearchQueries = [],
+    swatch,
+  } = params;
+
+  const existingIds = new Set(dataset.items.map((it) => it.id));
+  let safeId = newItem.id.trim() || `opsi-${dataset.items.length + 1}`;
+  if (existingIds.has(safeId)) {
+    safeId = `${safeId}-${dataset.items.length + 1}`;
+  }
+
+  // Merge sources while preserving existing indices 0..existingSources.length-1
+  const mergedSources: GroundingSource[] = [...(dataset.sources ?? [])];
+  const urlToMergedIndex = new Map<string, number>();
+  mergedSources.forEach((s, idx) => urlToMergedIndex.set(s.url, idx));
+
+  const newSourceIndexToMerged = new Map<number, number>();
+  newSources.forEach((src, nIdx) => {
+    const existingIdx = urlToMergedIndex.get(src.url);
+    if (existingIdx !== undefined) {
+      newSourceIndexToMerged.set(nIdx, existingIdx);
+    } else if (mergedSources.length < 14) {
+      const nextIdx = mergedSources.length;
+      urlToMergedIndex.set(src.url, nextIdx);
+      newSourceIndexToMerged.set(nIdx, nextIdx);
+      mergedSources.push(src);
+    }
+  });
+
+  const remappedRawChunks = new Map<number, number>();
+  for (const [rawIdx, localIdx] of rawChunkIndexToNewSourceIndex.entries()) {
+    const mergedIdx = newSourceIndexToMerged.get(localIdx);
+    if (mergedIdx !== undefined) {
+      remappedRawChunks.set(rawIdx, mergedIdx);
+    }
+  }
+
+  const candidateItem: ProductItem = {
+    ...newItem,
+    id: safeId,
+    swatch,
+  };
+
+  const [citedNewItem] = mapGroundingSupportsToItems(
+    [candidateItem],
+    mergedSources,
+    newSupports,
+    remappedRawChunks
+  );
+
+  const calibratedAll = calibrateCostMetrics(
+    [...dataset.items, citedNewItem],
+    dataset.category
+  );
+
+  const mergedQueries = Array.from(
+    new Set([...(dataset.searchQueries ?? []), ...newSearchQueries])
+  ).slice(0, 12);
+
+  return {
+    addedItemId: safeId,
+    dataset: {
+      ...dataset,
+      items: calibratedAll,
+      sources: mergedSources,
+      searchQueries: mergedQueries,
+      // Clear stale personal recommendation since contenders changed
+      recommendation: undefined,
+    },
+  };
 }

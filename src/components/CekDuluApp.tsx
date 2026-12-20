@@ -1124,6 +1124,7 @@ export function CekDuluApp() {
             initialPriority={customPriority}
             initialBudget={maxBudget}
             vipCode={vipCode}
+            onDatasetChange={setDataset}
             onOttiReact={triggerOttiReaction}
           />
         )}

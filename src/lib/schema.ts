@@ -130,6 +130,7 @@ export const ComparisonDatasetSchema = z.object({
   headline: z.string().min(1),
   variantWarning: z.string().nullable().optional(),
   sleeperPick: SleeperPickSchema.nullable().optional(),
+  clarifierQuestions: z.array(z.string().min(3).max(80)).max(3).optional(),
   slots: z.array(z.string()).optional(),
   rowLabels: z.array(RowLabelSchema).min(2).max(7),
   items: z.array(ProductItemSchema).min(2).max(4),
@@ -151,6 +152,7 @@ export const CompareRequestSchema = z.object({
   mode: InputModeSchema,
   presetKey: z.enum(["cushion", "laptop", "kos"]).optional(),
   items: z.array(z.string()).max(4).optional(),
+  openUrls: z.array(z.string().url()).max(4).optional(),
   pastedText: z.string().max(6000).optional(),
   images: z.array(UploadedImageSchema).max(4).optional(),
   customPriority: z.string().max(300).optional(),
@@ -158,6 +160,49 @@ export const CompareRequestSchema = z.object({
   vipCode: z.string().max(40).optional(),
 });
 export type CompareRequest = z.infer<typeof CompareRequestSchema>;
+
+export const AddContenderRequestSchema = z.object({
+  dataset: ComparisonDatasetSchema,
+  candidate: z.string().min(2).max(300),
+  vipCode: z.string().max(40).optional(),
+});
+export type AddContenderRequest = z.infer<typeof AddContenderRequestSchema>;
+
+export interface AddContenderResponse {
+  dataset: ComparisonDataset;
+  addedItemId: string;
+  meta: {
+    source: "gemini" | "demo-fallback";
+    grounded: boolean;
+    latencyMs: number;
+    model?: string;
+  };
+}
+
+export const FollowUpTurnSchema = z.object({
+  role: z.enum(["user", "otti"]),
+  text: z.string().min(1).max(1200),
+});
+export type FollowUpTurn = z.infer<typeof FollowUpTurnSchema>;
+
+export const AskFollowUpRequestSchema = z.object({
+  dataset: ComparisonDatasetSchema,
+  question: z.string().min(3).max(300),
+  history: z.array(FollowUpTurnSchema).max(6).optional(),
+  vipCode: z.string().max(40).optional(),
+});
+export type AskFollowUpRequest = z.infer<typeof AskFollowUpRequestSchema>;
+
+export interface AskFollowUpResponse {
+  answer: string;
+  suggestedPickId: string | null;
+  remainingTurns: number;
+  meta: {
+    source: "gemini" | "demo-fallback";
+    latencyMs: number;
+    model?: string;
+  };
+}
 
 export const DiscoverRequestSchema = z.object({
   query: z.string().min(3).max(400),

@@ -6,7 +6,9 @@ import {
   computeItemCostBreakdown,
   formatIdr,
   mapGroundingSupportsToItems,
+  mergeContenderIntoDataset,
 } from "./tco.ts";
+import { isOpenReadableUrl } from "./link-resolver.ts";
 
 function makeItem(overrides: Partial<ProductItem>): ProductItem {
   return {
@@ -143,5 +145,75 @@ describe("tco deterministic math & calibration", () => {
     assert.equal(parsed.items.length, 2);
     assert.equal(parsed.sleeperPick, undefined);
     assert.equal(parsed.variantWarning, undefined);
+  });
+
+  it("merges a new contender while preserving existing citation indices and recalibrating TCO", () => {
+    const baseDataset = ComparisonDatasetSchema.parse({
+      tag: "Tech · Wireless Headphone",
+      category: "gadget",
+      headline: "AirPods Max vs Beats Studio Pro",
+      rowLabels: [
+        { key: "anc", label: "ANC" },
+        { key: "baterai", label: "Baterai" },
+      ],
+      sources: [
+        { title: "Apple ID", url: "https://apple.com/id/max", domain: "apple.com" },
+        { title: "Beats ID", url: "https://beats.com/studio", domain: "beats.com" },
+      ],
+      items: [
+        makeItem({
+          id: "airpods-max",
+          name: "Apple AirPods Max",
+          costData: { tagPriceIdr: 8999000 },
+          citation: { sourceIndices: [0], verified: true },
+        }),
+        makeItem({
+          id: "beats-studio",
+          name: "Beats Studio Pro",
+          costData: { tagPriceIdr: 4499000 },
+          citation: { sourceIndices: [1], verified: true },
+        }),
+      ],
+    });
+
+    const sony = makeItem({
+      id: "sony-xm5",
+      name: "Sony WH-1000XM5",
+      tagPrice: "Rp 4.500.000",
+      costData: { tagPriceIdr: 4500000 },
+    });
+
+    const merged = mergeContenderIntoDataset({
+      dataset: baseDataset,
+      newItem: sony,
+      newSources: [
+        { title: "Sony ID", url: "https://sony.co.id/xm5", domain: "sony.co.id" },
+      ],
+      newSupports: [
+        { text: "Sony WH-1000XM5 dibanderol sekitar Rp 4.500.000 di Indonesia.", chunkIndices: [0] },
+      ],
+      rawChunkIndexToNewSourceIndex: new Map([[0, 0]]),
+      swatch: "#F3E4B8",
+    });
+
+    assert.equal(merged.addedItemId, "sony-xm5");
+    assert.equal(merged.dataset.items.length, 3);
+    assert.equal(merged.dataset.sources?.length, 3);
+    // Existing items keep their original citation indices untouched
+    assert.deepEqual(merged.dataset.items[0].citation?.sourceIndices, [0]);
+    assert.deepEqual(merged.dataset.items[1].citation?.sourceIndices, [1]);
+    // New item points to merged source index 2
+    assert.deepEqual(merged.dataset.items[2].citation?.sourceIndices, [2]);
+    // Monotonic hemat across all 3 items (4.499M >= 4.5M > 8.999M)
+    assert.ok(merged.dataset.items[1].scores.hemat >= merged.dataset.items[2].scores.hemat);
+    assert.ok(merged.dataset.items[2].scores.hemat > merged.dataset.items[0].scores.hemat);
+  });
+
+  it("distinguishes open readable URLs from gated marketplace links", () => {
+    assert.equal(isOpenReadableUrl("https://www.apple.com/id/macbook-air/"), true);
+    assert.equal(isOpenReadableUrl("https://www.blibli.com/p/sony-wh-1000xm5/ps--123"), true);
+    assert.equal(isOpenReadableUrl("https://id.shp.ee/abc123"), false);
+    assert.equal(isOpenReadableUrl("https://shopee.co.id/product/123/456"), false);
+    assert.equal(isOpenReadableUrl("https://vt.tiktok.com/xyz"), false);
   });
 });

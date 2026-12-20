@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-20
+
+### Fixed
+- Mapped missing `Tech` (`#F0F5FC`) and `Living` (`#EFF7F3`) preset card backgrounds to Pop-Bento Noir dark tokens in `src/lib/swatch.ts`, added a safe `light-dark()` fallback for unlisted swatches, and added a unit test in `src/lib/tco.test.ts` to prevent regressions.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

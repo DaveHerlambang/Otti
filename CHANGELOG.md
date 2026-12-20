@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-20
+
+### Added
+- **Pop-Bento Noir Dark Mode** (`src/app/globals.css`, `src/lib/swatch.ts`): carbon dark palette (`#111315` / `#191C20` / `#1D2229`, bone ink `#F5F6F8`, slate borders `#444C56`, Cobalt `#4676F5`, Ochre `#F0D27F`, adaptive card swatches, and native dark scrollbars/controls via `color-scheme` + `light-dark()`).
+- Persistent header **Dark / Light toggle** (`src/components/ThemeToggle.tsx`) on both `/` and `/c/[id]` with `localStorage` persistence, cross-tab `storage` sync, and synchronous pre-paint FOUC prevention in `src/app/layout.tsx`.
+
 ## [1.0.1] - 2026-12-20
 
 ### Security

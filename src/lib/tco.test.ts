@@ -6,6 +6,7 @@ import {
   computeItemCostBreakdown,
   formatIdr,
   mapGroundingSupportsToItems,
+  mergeAuditIntoDataset,
   mergeContenderIntoDataset,
 } from "./tco.ts";
 import { isOpenReadableUrl } from "./link-resolver.ts";
@@ -215,5 +216,61 @@ describe("tco deterministic math & calibration", () => {
     assert.equal(isOpenReadableUrl("https://id.shp.ee/abc123"), false);
     assert.equal(isOpenReadableUrl("https://shopee.co.id/product/123/456"), false);
     assert.equal(isOpenReadableUrl("https://vt.tiktok.com/xyz"), false);
+  });
+
+  it("merges Pass 2 audit while keeping deterministic hemat, coords.x, and citations locked", () => {
+    const pass1 = ComparisonDatasetSchema.parse({
+      tag: "Tech · Laptop",
+      category: "gadget",
+      headline: "Otti lagi bedah klaim...",
+      rowLabels: [
+        { key: "ram", label: "RAM" },
+        { key: "bat", label: "Baterai" },
+      ],
+      sources: [{ title: "Apple ID", url: "https://apple.com/id", domain: "apple.com" }],
+      items: [
+        makeItem({
+          id: "mac-m2",
+          name: "MacBook Air M2",
+          scores: { balanced: 80, hemat: 91, nyaman: 82, awet: 84 },
+          coords: { x: 82, y: 40 },
+          citation: { sourceIndices: [0], verified: true },
+        }),
+        makeItem({
+          id: "zen-14",
+          name: "ASUS Zenbook 14",
+          scores: { balanced: 79, hemat: 62, nyaman: 80, awet: 78 },
+          coords: { x: 40, y: 45 },
+          citation: { sourceIndices: [], verified: false },
+        }),
+      ],
+    });
+
+    const audited = mergeAuditIntoDataset(pass1, {
+      headline: "MacBook Air M2 lebih murah, tapi RAM 8GB bikin sesak.",
+      clarifierQuestions: ["Sering buka banyak tab?", "Butuh layar OLED?"],
+      sleeperPick: null,
+      itemAudits: [
+        {
+          id: "mac-m2",
+          vibeLine: "Baterai badak, tapi RAM 8GB udah mepet banget.",
+          claim: 'Klaim: "8GB di Mac setara 16GB"',
+          reality: "Buka Chrome + Figma langsung swap ke SSD.",
+          scores: { balanced: 83, nyaman: 88, awet: 74 },
+          coordY: 26,
+        },
+      ],
+    });
+
+    assert.equal(audited.headline, "MacBook Air M2 lebih murah, tapi RAM 8GB bikin sesak.");
+    assert.deepEqual(audited.clarifierQuestions, ["Sering buka banyak tab?", "Butuh layar OLED?"]);
+    // Locked deterministic TCO math & citations must NEVER drift
+    assert.equal(audited.items[0].scores.hemat, 91);
+    assert.equal(audited.items[0].coords.x, 82);
+    assert.deepEqual(audited.items[0].citation, { sourceIndices: [0], verified: true });
+    // Audited fields applied cleanly
+    assert.equal(audited.items[0].scores.awet, 74);
+    assert.equal(audited.items[0].coords.y, 26);
+    assert.equal(audited.items[0].reality, "Buka Chrome + Figma langsung swap ke SSD.");
   });
 });

@@ -119,6 +119,8 @@ export function CekDuluApp() {
   const [compareRunId, setCompareRunId] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadStep, setLoadStep] = useState<1 | 2 | 3>(1);
+  const [streamStageLabel, setStreamStageLabel] = useState<string | null>(null);
+  const [isAuditing, setIsAuditing] = useState(false);
 
   const [quota, setQuota] = useState<QuotaStatus>(DEFAULT_QUOTA);
   const [vipCode, setVipCode] = useState<string | null>(null);
@@ -213,9 +215,11 @@ export function CekDuluApp() {
 
     setStage("loading");
     setLoadStep(1);
+    setIsAuditing(false);
+    setStreamStageLabel("Mengecek link & nyiapin perbandingan...");
 
-    const t1 = window.setTimeout(() => setLoadStep(2), 380);
-    const t2 = window.setTimeout(() => setLoadStep(3), 820);
+    let receivedFacts = false;
+    let receivedAudit = false;
 
     try {
       const payload = {
@@ -229,8 +233,7 @@ export function CekDuluApp() {
         vipCode: vipCode ?? undefined,
       };
 
-      const minDelay = new Promise((r) => window.setTimeout(r, 980));
-      const fetchPromise = fetch("/api/compare", {
+      const res = await fetch("/api/compare/stream", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -239,15 +242,13 @@ export function CekDuluApp() {
         body: JSON.stringify(payload),
       });
 
-      const [res] = await Promise.all([fetchPromise, minDelay]);
-      const json = (await res.json()) as CompareResponse & {
-        error?: string;
-        quota?: QuotaStatus;
-      };
-
-      if (json.quota) setQuota(json.quota);
-
-      if (!res.ok) {
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!res.ok || !contentType.includes("text/event-stream")) {
+        const json = (await res.json()) as CompareResponse & {
+          error?: string;
+          quota?: QuotaStatus;
+        };
+        if (json.quota) setQuota(json.quota);
         setStage("input");
         setErrorMsg(json.error || "Gagal memproses perbandingan.");
         if (res.status === 422) {
@@ -262,24 +263,125 @@ export function CekDuluApp() {
         return;
       }
 
-      setDataset(json.dataset);
-      setMeta(json.meta);
-      setQuota(json.meta.quota);
-      setCompareRunId((n) => n + 1);
-      setStage("result");
-      if (json.dataset.recommendation) {
-        if (json.dataset.recommendation.recommendedItemId === null) {
-          triggerOttiReaction("bs_alert", "Skip dulu, gak ada yang masuk budget!");
-        } else {
-          triggerOttiReaction("celebrate", "Ketemu pilihan Otti buat kamu!");
+      if (!res.body) {
+        throw new Error("Stream body unavailable");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const handleSseEvent = (eventName: string, rawData: string) => {
+        if (!rawData) return;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(rawData) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        if (eventName === "stage") {
+          const st = String(parsed.stage ?? "");
+          const label =
+            typeof parsed.label === "string" ? parsed.label : null;
+          if (label) setStreamStageLabel(label);
+          if (st === "researching") setLoadStep(2);
+          if (st === "auditing") setLoadStep(3);
+          return;
+        }
+
+        if (eventName === "facts_ready") {
+          const payloadData = parsed as unknown as CompareResponse;
+          receivedFacts = true;
+          setDataset(payloadData.dataset);
+          setMeta(payloadData.meta);
+          if (payloadData.meta?.quota) setQuota(payloadData.meta.quota);
+          setCompareRunId((n) => n + 1);
+          setIsAuditing(true);
+          setStage("result");
+          return;
+        }
+
+        if (eventName === "audit_ready") {
+          const payloadData = parsed as unknown as CompareResponse;
+          receivedAudit = true;
+          setDataset(payloadData.dataset);
+          setMeta(payloadData.meta);
+          if (payloadData.meta?.quota) setQuota(payloadData.meta.quota);
+          setIsAuditing(false);
+          if (!receivedFacts) {
+            setCompareRunId((n) => n + 1);
+            setStage("result");
+          }
+          if (payloadData.dataset.recommendation) {
+            if (payloadData.dataset.recommendation.recommendedItemId === null) {
+              triggerOttiReaction(
+                "bs_alert",
+                "Skip dulu, gak ada yang masuk budget!"
+              );
+            } else {
+              triggerOttiReaction("celebrate", "Ketemu pilihan Otti buat kamu!");
+            }
+          } else if (payloadData.dataset.sleeperPick) {
+            triggerOttiReaction(
+              "bs_alert",
+              "Eh ada opsi Wildcard yang jauh lebih waras!"
+            );
+          } else if (receivedFacts) {
+            triggerOttiReaction("celebrate", "Audit selesai — klaim iklan udah dibedah!");
+          }
+          return;
+        }
+
+        if (eventName === "error") {
+          const msg =
+            typeof parsed.error === "string"
+              ? parsed.error
+              : "Gagal memproses perbandingan.";
+          setIsAuditing(false);
+          if (!receivedFacts) {
+            setStage("input");
+            setErrorMsg(msg);
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const rawBlock = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of rawBlock.split(/\r?\n/)) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          handleSseEvent(eventName, dataLines.join("\n"));
+          boundary = buffer.indexOf("\n\n");
         }
       }
+
+      if (!receivedFacts && !receivedAudit) {
+        setStage("input");
+        setErrorMsg("Koneksi ke server terputus sebelum data siap. Coba lagi ya.");
+      }
     } catch {
-      setStage("input");
-      setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
+      setIsAuditing(false);
+      if (!receivedFacts) {
+        setStage("input");
+        setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
+      }
     } finally {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      setStreamStageLabel(null);
     }
   }
 
@@ -356,11 +458,15 @@ export function CekDuluApp() {
   function handleSwitchMode(nextMode: AppMode) {
     setAppMode(nextMode);
     setStage("input");
+    setIsAuditing(false);
+    setStreamStageLabel(null);
     setErrorMsg(null);
   }
 
   function handleReset() {
     setStage("input");
+    setIsAuditing(false);
+    setStreamStageLabel(null);
     setErrorMsg(null);
   }
 
@@ -1053,7 +1159,8 @@ export function CekDuluApp() {
               <p className="text-[14.5px] sm:text-[15px] text-[#4C5667]">
                 {appMode === "discover"
                   ? "Yang cuma menang iklan Otti buang, cuma nyisain 3–4 barang beneran yang worth it."
-                  : "Kaca pembesar udah naik — Otti lagi nyari mana yang beneran bagus, mana yang cuma gimmick."}
+                  : streamStageLabel ||
+                    "Kaca pembesar udah naik — Otti lagi nyari mana yang beneran bagus, mana yang cuma gimmick."}
               </p>
             </div>
             <div data-otti-ledge className="pop-box p-5 text-left space-y-2.5 text-[14px]">
@@ -1124,6 +1231,7 @@ export function CekDuluApp() {
             initialPriority={customPriority}
             initialBudget={maxBudget}
             vipCode={vipCode}
+            isAuditing={isAuditing}
             onDatasetChange={setDataset}
             onOttiReact={triggerOttiReaction}
           />

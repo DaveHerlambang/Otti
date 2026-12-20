@@ -4,7 +4,9 @@ import type {
   CostBreakdown,
   GroundingSource,
   ItemCitation,
+  PersonalRecommendation,
   ProductItem,
+  SleeperPick,
 } from "./schema";
 
 export interface RawGroundingSupport {
@@ -456,5 +458,108 @@ export function mergeContenderIntoDataset(params: {
       // Clear stale personal recommendation since contenders changed
       recommendation: undefined,
     },
+  };
+}
+
+export interface AuditPassItemPatch {
+  id: string;
+  vibeLine?: string;
+  claim?: string;
+  reality?: string;
+  minus?: string;
+  longTermIssues?: string;
+  scores?: {
+    balanced?: number;
+    nyaman?: number;
+    awet?: number;
+  };
+  coordY?: number;
+}
+
+export interface AuditPassPayload {
+  headline: string;
+  clarifierQuestions?: string[];
+  sleeperPick?: SleeperPick | null;
+  itemAudits: AuditPassItemPatch[];
+  recommendation?: PersonalRecommendation;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+/**
+ * Merges Pass 2 (Cynical Auditor) output onto a calibrated Pass 1 dataset while
+ * keeping deterministic TCO math (`scores.hemat`, `coords.x`, `costData`),
+ * verified `citation` badges, and `sources` strictly intact.
+ */
+export function mergeAuditIntoDataset(
+  pass1Dataset: ComparisonDataset,
+  audit: AuditPassPayload
+): ComparisonDataset {
+  const auditById = new Map<string, AuditPassItemPatch>();
+  for (const patch of audit.itemAudits ?? []) {
+    if (patch?.id) auditById.set(patch.id, patch);
+  }
+
+  const mergedItems: ProductItem[] = pass1Dataset.items.map((item) => {
+    const patch = auditById.get(item.id);
+    if (!patch) return item;
+
+    return {
+      ...item,
+      vibeLine: patch.vibeLine?.trim() || item.vibeLine,
+      claim: patch.claim?.trim() || item.claim,
+      reality: patch.reality?.trim() || item.reality,
+      minus: patch.minus?.trim() || item.minus,
+      longTermIssues: patch.longTermIssues?.trim() || item.longTermIssues,
+      scores: {
+        balanced:
+          typeof patch.scores?.balanced === "number" &&
+          Number.isFinite(patch.scores.balanced)
+            ? clampInt(patch.scores.balanced, 0, 100)
+            : item.scores.balanced,
+        // Locked to deterministic TCO calibration from Pass 1
+        hemat: item.scores.hemat,
+        nyaman:
+          typeof patch.scores?.nyaman === "number" &&
+          Number.isFinite(patch.scores.nyaman)
+            ? clampInt(patch.scores.nyaman, 0, 100)
+            : item.scores.nyaman,
+        awet:
+          typeof patch.scores?.awet === "number" &&
+          Number.isFinite(patch.scores.awet)
+            ? clampInt(patch.scores.awet, 0, 100)
+            : item.scores.awet,
+      },
+      coords: {
+        // Locked to deterministic TCO calibration from Pass 1
+        x: item.coords.x,
+        y:
+          typeof patch.coordY === "number" && Number.isFinite(patch.coordY)
+            ? clampInt(patch.coordY, 14, 86)
+            : item.coords.y,
+      },
+    };
+  });
+
+  const cleanClarifiers = (audit.clarifierQuestions ?? [])
+    .map((q) => q.trim())
+    .filter((q) => q.length >= 3 && q.length <= 80)
+    .slice(0, 3);
+
+  return {
+    ...pass1Dataset,
+    headline: audit.headline?.trim() || pass1Dataset.headline,
+    clarifierQuestions:
+      cleanClarifiers.length > 0
+        ? cleanClarifiers
+        : pass1Dataset.clarifierQuestions,
+    sleeperPick:
+      audit.sleeperPick !== undefined
+        ? audit.sleeperPick
+        : pass1Dataset.sleeperPick,
+    recommendation: audit.recommendation ?? pass1Dataset.recommendation,
+    items: mergedItems,
   };
 }

@@ -1,9 +1,11 @@
-﻿import { GoogleGenAI, type GenerateContentResponse } from "@google/genai";
+import { GoogleGenAI, type GenerateContentResponse } from "@google/genai";
 import { getVercelWifAuthClient } from "./gcp-auth";
 import {
   calibrateCostMetrics,
   mapGroundingSupportsToItems,
+  mergeAuditIntoDataset,
   mergeContenderIntoDataset,
+  type AuditPassPayload,
   type RawGroundingSupport,
 } from "./tco";
 import {
@@ -734,6 +736,428 @@ export async function generateComparisonWithGemini(
     grounded: useSearch && sources.length > 0,
     model: `${backend}:${model}`,
   };
+}
+
+const PASS1_RESEARCHER_INSTRUCTION = `Kamu adalah Otti (Tahap 1: Peneliti Fakta), peneliti belanja super teliti untuk pembeli Indonesia.
+TUGASMU KHUSUS TAHAP 1: Kumpulkan FAKTA mentah yang akurat dari web untuk 2 hingga 4 produk/opsi (harga pasaran Indonesia terbaru dalam Rupiah, varian patokan persis, ukuran/isi bersih, biaya tambahan tersembunyi, spesifikasi inti sesuai kategori, kelebihan, kekurangan, dan keluhan nyata pemakaian 3-6 bulan). JANGAN tulis claim/reality marketing atau sleeperPick di tahap ini.
+
+ATURAN RUBRIK PER KATEGORI (WAJIB IKUTI UNTUK rowLabels):
+- skincare: bahan aktif & risiko komedo/iritasi, isi bersih & harga per gram/ml, tekstur/finish & ketahanan, BPOM & risiko barang KW.
+- gadget: performa & RAM/storage (termasuk upgradeability), layar/baterai real-world, garansi resmi Indonesia & ketersediaan sparepart, keluhan umum 3-6 bulan.
+- kos: total biaya per bulan (sewa + listrik/WiFi/parkir), ukuran kamar & sirkulasi udara/AC, lokasi & akses harian, aturan/jam malam & kebersihan.
+- fnb / daily_gear / other: 4-5 aspek paling menentukan nilai guna harian & biaya pakai jangka panjang.
+
+ATURAN FORMAT OUTPUT (WAJIB):
+1. Jika Google Search aktif, tulis TEPAT 1 kalimat ringkas per produk SEBELUM blok JSON yang menyebut nama produk, varian patokan, harga Rupiah pasar Indonesia, dan 1 fakta/keluhan pemakaian 3-6 bulan (supaya groundingMetadata terikat rapi ke tiap produk).
+2. Setelah ringkasan singkat itu, keluarkan blok fenced JSON valid dengan struktur persis ini:
+{
+  "tag": "Label kategori 2-3 kata (misal: Tech · Laptop 10-13jt)",
+  "category": "skincare" | "gadget" | "kos" | "fnb" | "daily_gear" | "other",
+  "variantWarning": "Peringatan singkat HANYA jika varian/ukuran/garansi antar barang beda jauh, jika setara isi null",
+  "rowLabels": [
+    { "key": "aspect1", "label": "Nama aspek 1" },
+    { "key": "aspect2", "label": "Nama aspek 2" },
+    { "key": "aspect3", "label": "Nama aspek 3" },
+    { "key": "aspect4", "label": "Nama aspek 4" }
+  ],
+  "items": [
+    {
+      "id": "slug-singkat-1",
+      "name": "Nama Produk",
+      "variantAssumed": "Varian patokan persis (misal: Jar 30g / RAM 8GB 256GB Garansi Resmi)",
+      "swatch": "#DCE7F5",
+      "tagPrice": "Harga etalase / pasaran (misal Rp 150.000)",
+      "realPrice": "Hitungan biaya asli singkat (misal Rp 5.000/g atau + biaya tambahan)",
+      "costData": {
+        "tagPriceIdr": 150000,
+        "netQty": 30,
+        "unit": "g",
+        "refillPriceIdr": 0,
+        "monthlyExtraIdr": 0,
+        "usageMonths": 2
+      },
+      "scores": { "balanced": 82, "hemat": 80, "nyaman": 84, "awet": 80 },
+      "coords": { "x": 60, "y": 35 },
+      "good": ["Kelebihan berbasis fakta 1", "Kelebihan berbasis fakta 2"],
+      "minus": "1 kalimat jujur soal minus/kompromi utama",
+      "longTermIssues": "1 kalimat keluhan nyata pemakaian 3-6 bulan / penyakit umum / catatan garansi Indo",
+      "rows": {
+        "aspect1": "Isi padat untuk aspek 1",
+        "aspect2": "Isi padat untuk aspek 2",
+        "aspect3": "Isi padat untuk aspek 3",
+        "aspect4": "Isi padat untuk aspek 4"
+      }
+    }
+  ]
+}
+
+CATATAN:
+- Semua angka costData wajib angka Rupiah murni (tanpa titik/Rp). Field yang tidak relevan boleh dihilangkan.
+- coords.x (16-88): makin kanan = makin hemat. coords.y (18-82): makin kecil (atas) = makin bagus kualitas & nyamannya.
+- Gunakan swatch bergantian: #DCE7F5, #F3DCE0, #F3E4B8, #DDEBE4.
+- Bahasa Indonesia santai tapi padat ("kamu", tanpa "gue/lo", tanpa "which is/literally").`;
+
+const PASS2_AUDITOR_INSTRUCTION = `Kamu adalah Otti (Tahap 2: Auditor Sinis anti-ketipu iklan), berang-berang kecil Gen Z Indonesia yang kritis, jujur, dan tajam membongkar overclaim marketing.
+Kamu menerima data fakta mentah Tahap 1 yang sudah dikalibrasi secara matematis (harga real, TCO/Rp per unit, varian patokan, dan keluhan 3-6 bulan).
+
+TUGASMU TAHAP 2 (TANPA search baru — murni audit kritis & penalaran tajam dari fakta Tahap 1):
+1. Untuk TIAP produk, bongkar 1 overclaim marketing paling umum ("claim": format 'Klaim: "..."', "reality": fakta lapangan & kontradiksi nyata berdasarkan data Tahap 1), plus tulis "vibeLine" (1 kalimat honest summary maks 20 kata).
+2. Re-audit skor ("balanced", "nyaman", "awet") dan "coordY" (18 sampai 82: makin KECIL = makin ke atas = makin bagus kualitas & nyamannya) berdasarkan fakta & keluhan jangka panjang. JANGAN ubah skor "hemat" atau sumbu "x" karena sudah dikunci rumus TCO.
+3. Tulis "headline" (1 kalimat tajam maks 85 karakter, langsung sebut pemenang & alasan jujur).
+4. Evaluasi "sleeperPick" (WILDCARD OTTI): isi HANYA jika SEMUA produk yang dibandingkan tergolong overpriced / punya minus fatal / kalah telak value-nya di kelas harga tersebut. Jika minimal 1 produk sudah layak beli, WAJIB set "sleeperPick": null.
+5. Buat 2-3 "clarifierQuestions" super singkat (maks 6 kata) agar user bisa 1-tap mempertajam pilihan sesuai kondisinya.
+6. HANYA jika prompt menyertakan PRIORITY KHUSUS USER atau MAX BUDGET USER, isi juga field "recommendation" dengan struktur persis:
+   { "prioritySummary": "...", "budgetLabel": "...", "recommendedItemId": "<item.id atau null>", "headline": "...", "reasoning": ["...", "..."], "tradeoffNote": "...", "budgetVerdict": "...", "itemScores": { "<id>": 90 }, "itemBudgetFit": { "<id>": "within" | "tight" | "over" | "unknown" } }.
+
+KELUARKAN JSON VALID DENGAN SKEMA PERSIS INI:
+{
+  "headline": "string",
+  "clarifierQuestions": ["string", "string"],
+  "sleeperPick": null | {
+    "name": "string",
+    "approxPrice": "Rp ...",
+    "whyBetter": "1-2 kalimat konkret kenapa jauh lebih waras",
+    "tradeoff": "1 minus jujur dari opsi ini"
+  },
+  "itemAudits": [
+    {
+      "id": "harus cocok persis dengan item.id dari Tahap 1",
+      "vibeLine": "string",
+      "claim": "Klaim: \\"...\\"",
+      "reality": "Fakta lapangan & kontradiksi berdasarkan data Tahap 1",
+      "minus": "Kekurangan utama yang diperjelas",
+      "longTermIssues": "Keluhan 3-6 bulan yang dipertajam",
+      "scores": { "balanced": 85, "nyaman": 84, "awet": 82 },
+      "coordY": 28
+    }
+  ]
+}
+
+Gaya bahasa Otti: Gen Z Indonesia santai, kritis, jujur, pakai "kamu", DILARANG pakai "gue/lo", "which is", "literally", "gaskeun", "komprehensif", atau "vonis".`;
+
+export interface TwoPassCompareCallbacks {
+  onFactsReady?: (
+    dataset: ComparisonDataset,
+    info: { pass1Ms: number; grounded: boolean; model: string }
+  ) => void | Promise<void>;
+}
+
+/**
+ * Phase 3 Two-Pass Agentic Compare:
+ * - Pass 1 (Fact Researcher): grounded Google Search (+ optional urlContext) with thinkingBudget 0
+ *   for fast Time-To-First-Cards (~6-8s) + deterministic TCO math & citation mapping.
+ * - Pass 2 (Cynical Auditor): 0 extra search queries, JSON mode + light thinkingBudget (512)
+ *   to audit marketing overclaims, refine quality scores, decide selective Wildcard, and write verdict.
+ */
+export async function generateComparisonTwoPassWithGemini(
+  req: CompareRequest,
+  callbacks?: TwoPassCompareCallbacks
+): Promise<{
+  dataset: ComparisonDataset;
+  source: "gemini" | "demo-fallback";
+  grounded: boolean;
+  model: string;
+  pass1Ms: number;
+  pass2Ms: number;
+}> {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+  const useSearch = process.env.ENABLE_SEARCH_GROUNDING === "true";
+  const { client: ai, backend } = createGenAIClient();
+
+  if (!ai) {
+    const demo = buildDemoFallbackDataset(req);
+    await callbacks?.onFactsReady?.(demo, {
+      pass1Ms: 50,
+      grounded: false,
+      model: "local-demo",
+    });
+    return {
+      dataset: demo,
+      source: "demo-fallback",
+      grounded: false,
+      model: "local-demo",
+      pass1Ms: 50,
+      pass2Ms: 0,
+    };
+  }
+
+  const parts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [];
+  const openUrls = (req.openUrls ?? []).slice(0, 4);
+  const urlContextSuffix =
+    openUrls.length > 0
+      ? `\n\nURL PRODUK TERBUKA YANG BISA KAMU BACA LANGSUNG (pakai urlContext untuk baca spek/harga/varian resmi dari halaman ini):\n${openUrls.map((u, i) => `${i + 1}. ${u}`).join("\n")}`
+      : "";
+
+  if (req.mode === "name" && req.items) {
+    const list = req.items
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s, idx) => `${idx + 1}. ${s}`)
+      .join("\n");
+    parts.push({
+      text: `Kumpulkan fakta pasar Indonesia (harga Rupiah, varian patokan, isi bersih, spek inti, keluhan 3-6 bulan) untuk:\n${list}${urlContextSuffix}`,
+    });
+  } else if (req.mode === "paste" && req.pastedText) {
+    parts.push({
+      text: `Ekstrak fakta mentah produk/opsi dari teks/brosur berikut untuk pembeli Indonesia:\n\n${req.pastedText}${urlContextSuffix}`,
+    });
+  } else if (req.mode === "photo" && req.images?.length) {
+    parts.push({
+      text: `Baca screenshot halaman produk / keranjang checkout / brosur terlampir. Jika ini screenshot keranjang atau halaman marketplace (Shopee/Tokopedia/TikTok Shop), WAJIB ekstrak harga coret/voucher gimmick, ongkir/biaya layanan, ukuran isi bersih (gram/ml/varian), dan selisih harga per unit antar toko. Kumpulkan fakta mentah tiap produk beserta costData numerik dan keluhan 3-6 bulan dalam JSON Tahap 1.`,
+    });
+    for (const img of req.images) {
+      parts.push({
+        inlineData: {
+          mimeType: img.mimeType || "image/png",
+          data: img.base64,
+        },
+      });
+    }
+  }
+
+  const tools: Array<Record<string, unknown>> = [];
+  if (openUrls.length > 0) {
+    tools.push({ urlContext: {} });
+  }
+  if (useSearch) {
+    tools.push({ googleSearch: {} });
+  }
+
+  // --- PASS 1: FACT RESEARCHER ---
+  const tPass1 = Date.now();
+  const res1 = await ai.models.generateContent({
+    model,
+    contents: [{ role: "user", parts }],
+    config: {
+      systemInstruction: PASS1_RESEARCHER_INSTRUCTION,
+      temperature: 0.3,
+      thinkingConfig: { thinkingBudget: 0 },
+      ...(tools.length > 0
+        ? { tools }
+        : { responseMimeType: "application/json" }),
+    },
+  });
+  const pass1Ms = Date.now() - tPass1;
+
+  const rawText1 = res1.text;
+  if (!rawText1) {
+    throw new Error("Empty Pass 1 response from Gemini API");
+  }
+
+  const rawFacts = extractJsonObject(rawText1) as {
+    tag?: string;
+    category?: ComparisonDataset["category"];
+    variantWarning?: string | null;
+    rowLabels?: ComparisonDataset["rowLabels"];
+    items?: Array<Partial<ProductItem>>;
+  };
+
+  const {
+    sources,
+    searchQueries,
+    supports,
+    rawChunkIndexToSourceIndex,
+    totalTokens: pass1Tokens,
+  } = extractGroundingEvidence(res1);
+
+  const clampCoord = (val: unknown, fallback: number, min: number, max: number) =>
+    typeof val === "number" && Number.isFinite(val)
+      ? Math.max(min, Math.min(max, Math.round(val)))
+      : fallback;
+
+  const pass1Draft = ComparisonDatasetSchema.parse({
+    tag: rawFacts.tag?.trim() || "Perbandingan",
+    category: rawFacts.category,
+    headline: "Otti lagi bedah klaim iklan & cari jebakannya...",
+    variantWarning: rawFacts.variantWarning ?? null,
+    rowLabels: rawFacts.rowLabels,
+    items: (rawFacts.items ?? []).map((it, idx) => ({
+      id: it.id?.trim() || `opsi-${idx + 1}`,
+      name: it.name?.trim() || `Opsi ${idx + 1}`,
+      variantAssumed: it.variantAssumed,
+      swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
+      tagPrice: it.tagPrice?.trim() || "Cek harga",
+      realPrice: it.realPrice?.trim() || it.tagPrice?.trim() || "Cek harga",
+      costData: it.costData,
+      scores: {
+        balanced: clampCoord(it.scores?.balanced, 78, 0, 100),
+        hemat: clampCoord(it.scores?.hemat, 78, 0, 100),
+        nyaman: clampCoord(it.scores?.nyaman, 78, 0, 100),
+        awet: clampCoord(it.scores?.awet, 78, 0, 100),
+      },
+      coords: {
+        x: clampCoord(it.coords?.x, 50, 12, 90),
+        y: clampCoord(it.coords?.y, 45, 14, 86),
+      },
+      vibeLine: it.vibeLine?.trim() || "Fakta inti siap — Otti lagi audit klaimnya...",
+      good:
+        Array.isArray(it.good) && it.good.length > 0
+          ? it.good.slice(0, 4)
+          : ["Data spek awal sudah dikumpulkan"],
+      minus: it.minus?.trim() || "Cek detail kompromi di tabel.",
+      longTermIssues: it.longTermIssues,
+      claim: it.claim?.trim() || "Klaim: \"Lagi dibedah Otti...\"",
+      reality:
+        it.reality?.trim() ||
+        "Otti lagi nyocokin klaim marketing vs keluhan lapangan 3–6 bulan...",
+      rows: it.rows ?? {},
+    })),
+    sources,
+    searchQueries,
+  });
+
+  const costCalibrated = calibrateCostMetrics(
+    pass1Draft.items,
+    pass1Draft.category
+  );
+  const groundedItems = mapGroundingSupportsToItems(
+    costCalibrated,
+    sources,
+    supports,
+    rawChunkIndexToSourceIndex
+  );
+  const groundedItemCount = groundedItems.filter(
+    (it) => it.citation?.verified
+  ).length;
+
+  const pass1Dataset: ComparisonDataset = {
+    ...pass1Draft,
+    items: groundedItems,
+    telemetry: {
+      searchQueryCount: searchQueries.length,
+      groundedItemCount,
+      totalTokens: pass1Tokens,
+    },
+  };
+
+  const modelLabel = `${backend}:${model}`;
+  const isGrounded = useSearch && sources.length > 0;
+
+  // Stream Pass 1 cards immediately to UI (~6-8s TTFC)!
+  await callbacks?.onFactsReady?.(pass1Dataset, {
+    pass1Ms,
+    grounded: isGrounded,
+    model: modelLabel,
+  });
+
+  // --- PASS 2: CYNICAL AUDITOR (0 extra search queries) ---
+  const tPass2 = Date.now();
+  const hasPersonalPref = Boolean(
+    req.customPriority?.trim() || req.maxBudget?.trim()
+  );
+  const preferenceSuffix = buildUserPreferencePrompt(
+    req.customPriority,
+    req.maxBudget
+  );
+
+  try {
+    const auditorPayload = {
+      tag: pass1Dataset.tag,
+      category: pass1Dataset.category,
+      variantWarning: pass1Dataset.variantWarning,
+      items: pass1Dataset.items.map((it) => ({
+        id: it.id,
+        name: it.name,
+        variantAssumed: it.variantAssumed,
+        tagPrice: it.tagPrice,
+        realPrice: it.realPrice,
+        hematScoreLocked: it.scores.hemat,
+        rows: it.rows,
+        good: it.good,
+        minus: it.minus,
+        longTermIssues: it.longTermIssues,
+        verifiedWeb: it.citation?.verified ?? false,
+      })),
+    };
+
+    const res2 = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Audit data perbandingan Tahap 1 berikut secara kritis, sinis ke iklan lebay, tapi tetap adil:\n${JSON.stringify(auditorPayload)}${preferenceSuffix}`,
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: PASS2_AUDITOR_INSTRUCTION,
+        temperature: 0.35,
+        responseMimeType: "application/json",
+        thinkingConfig: { thinkingBudget: 512 },
+      },
+    });
+    const pass2Ms = Date.now() - tPass2;
+    const rawAuditText = res2.text;
+    if (!rawAuditText) {
+      throw new Error("Empty Pass 2 response");
+    }
+
+    const parsedAudit = extractJsonObject(rawAuditText) as AuditPassPayload;
+
+    let normalizedRec: PersonalRecommendation | undefined;
+    if (hasPersonalPref && parsedAudit.recommendation) {
+      const recCheck = PersonalRecommendationSchema.safeParse(
+        parsedAudit.recommendation
+      );
+      if (recCheck.success) {
+        normalizedRec = normalizeRecommendation(
+          recCheck.data,
+          pass1Dataset.items,
+          req.maxBudget
+        );
+      }
+    }
+
+    const merged = mergeAuditIntoDataset(pass1Dataset, {
+      ...parsedAudit,
+      recommendation: normalizedRec,
+    });
+    const pass2Tokens = res2.usageMetadata?.totalTokenCount ?? 0;
+
+    const finalDataset = ComparisonDatasetSchema.parse({
+      ...merged,
+      telemetry: {
+        searchQueryCount: searchQueries.length,
+        groundedItemCount,
+        totalTokens: (pass1Tokens ?? 0) + pass2Tokens,
+      },
+    });
+
+    return {
+      dataset: finalDataset,
+      source: "gemini",
+      grounded: isGrounded,
+      model: modelLabel,
+      pass1Ms,
+      pass2Ms,
+    };
+  } catch (auditErr) {
+    console.warn(
+      "[CekDulu] Pass 2 auditor failed, returning calibrated Pass 1 dataset:",
+      auditErr
+    );
+    const pass2Ms = Date.now() - tPass2;
+    const fallbackHeadline =
+      pass1Dataset.items.length >= 2
+        ? `${pass1Dataset.items[0].name} vs ${pass1Dataset.items[1].name}: cek hitungan real-nya di bawah`
+        : pass1Dataset.tag;
+    return {
+      dataset: {
+        ...pass1Dataset,
+        headline: fallbackHeadline,
+      },
+      source: "gemini",
+      grounded: isGrounded,
+      model: modelLabel,
+      pass1Ms,
+      pass2Ms,
+    };
+  }
 }
 
 const ADD_CONTENDER_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang kecil anti-ketipu iklan yang lincah, kritis pada klaim lebay & biaya tersembunyi, tapi akrab sama user ("kamu").

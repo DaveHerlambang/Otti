@@ -1,19 +1,169 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #F6F5F0;
-  --surface: #FFFFFF;
-  --ink: #141B29;
-  --muted: #4C5667;
-  --subtle: #647084;
-  --line: #E2E5EB;
-  --cobalt: #1E40AF;
-  --cobalt-dark: #1E3A8A;
-  --ochre: #F3E4B8;
-  --rose: #F3DCE0;
-  --sage: #DDEBE4;
-  --sky: #DCE7F5;
-  --teal: #0F766E;
+  /* Light (Warm Paper) raw tokens */
+  --paper-light: #F6F5F0;
+  --surface-light: #FFFFFF;
+  --surface-2-light: #FAF9F5;
+  --ink-light: #141B29;
+  --muted-light: #4C5667;
+  --subtle-light: #647084;
+  --line-light: #E2E5EB;
+  --border-ink-light: #141B29;
+  --shadow-ink-light: #141B29;
+  --cobalt-light: #1E40AF;
+  --cobalt-dark-light: #1E3A8A;
+  --ochre-light: #F3E4B8;
+  --rose-light: #F3DCE0;
+  --sage-light: #DDEBE4;
+  --sky-light: #DCE7F5;
+  --teal-light: #0F766E;
+
+  /* Dark (Pop-Bento Noir) raw tokens — zero violet/purple/neon */
+  --paper-dark: #111315;
+  --surface-dark: #191C20;
+  --surface-2-dark: #22262B;
+  --ink-dark: #F5F6F8;
+  --muted-dark: #AEB5BF;
+  --subtle-dark: #828A96;
+  --line-dark: #2F353D;
+  --border-ink-dark: #444C56;
+  --shadow-ink-dark: #000000;
+  --cobalt-dark-mode: #4676F5;
+  --cobalt-dark-hover: #3563DE;
+  --ochre-dark: #262115;
+  --rose-dark: #2A191D;
+  --sage-dark: #132721;
+  --sky-dark: #172438;
+  --teal-dark: #5EEAD4;
+
+  /* Fallback defaults (light) */
+  --paper: var(--paper-light);
+  --surface: var(--surface-light);
+  --surface-2: var(--surface-2-light);
+  --ink: var(--ink-light);
+  --muted: var(--muted-light);
+  --subtle: var(--subtle-light);
+  --line: var(--line-light);
+  --border-ink: var(--border-ink-light);
+  --shadow-ink: var(--shadow-ink-light);
+  --cobalt: var(--cobalt-light);
+  --cobalt-dark: var(--cobalt-dark-light);
+  --ochre: var(--ochre-light);
+  --rose: var(--rose-light);
+  --sage: var(--sage-light);
+  --sky: var(--sky-light);
+  --teal: var(--teal-light);
+
+  /* Adaptive swatch tokens for inline-styled cards & 2D map nodes */
+  --swatch-sky: #DCE7F5;
+  --swatch-rose: #F3DCE0;
+  --swatch-ochre: #F3E4B8;
+  --swatch-sage: #DDEBE4;
+  --swatch-sky-soft: #EEF3FA;
+  --swatch-rose-soft: #FBF3F4;
+  --swatch-sage-soft: #EDF5F1;
+
+  --surface-winner: #FAFBFD;
+  --rose-border-val: #9F3A4C;
+  --scrollbar-track: #EDEBE3;
+  --scrollbar-thumb: #94A0B4;
+
+  /* MANDATORY: fallback for older browsers without light-dark() */
+  @media (prefers-color-scheme: dark) {
+    --paper: var(--paper-dark);
+    --surface: var(--surface-dark);
+    --surface-2: var(--surface-2-dark);
+    --ink: var(--ink-dark);
+    --muted: var(--muted-dark);
+    --subtle: var(--subtle-dark);
+    --line: var(--line-dark);
+    --border-ink: var(--border-ink-dark);
+    --shadow-ink: var(--shadow-ink-dark);
+    --cobalt: var(--cobalt-dark-mode);
+    --cobalt-dark: var(--cobalt-dark-hover);
+    --ochre: var(--ochre-dark);
+    --rose: var(--rose-dark);
+    --sage: var(--sage-dark);
+    --sky: var(--sky-dark);
+    --teal: var(--teal-dark);
+    --swatch-sky: #1A2331;
+    --swatch-rose: #281C20;
+    --swatch-ochre: #272216;
+    --swatch-sage: #142721;
+    --swatch-sky-soft: #18212E;
+    --swatch-rose-soft: #271A1E;
+    --swatch-sage-soft: #142620;
+    --surface-winner: #1D2229;
+    --rose-border-val: #B35568;
+    --scrollbar-track: #16191D;
+    --scrollbar-thumb: #4B5563;
+  }
+
+  /* Modern light-dark() driven automatically by computed color-scheme */
+  @supports (color: light-dark(white, black)) {
+    --paper: light-dark(var(--paper-light), var(--paper-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+    --ink: light-dark(var(--ink-light), var(--ink-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+    --line: light-dark(var(--line-light), var(--line-dark));
+    --border-ink: light-dark(var(--border-ink-light), var(--border-ink-dark));
+    --shadow-ink: light-dark(var(--shadow-ink-light), var(--shadow-ink-dark));
+    --cobalt: light-dark(var(--cobalt-light), var(--cobalt-dark-mode));
+    --cobalt-dark: light-dark(var(--cobalt-dark-light), var(--cobalt-dark-hover));
+    --ochre: light-dark(var(--ochre-light), var(--ochre-dark));
+    --rose: light-dark(var(--rose-light), var(--rose-dark));
+    --sage: light-dark(var(--sage-light), var(--sage-dark));
+    --sky: light-dark(var(--sky-light), var(--sky-dark));
+    --teal: light-dark(var(--teal-light), var(--teal-dark));
+    --swatch-sky: light-dark(#DCE7F5, #1A2331);
+    --swatch-rose: light-dark(#F3DCE0, #281C20);
+    --swatch-ochre: light-dark(#F3E4B8, #272216);
+    --swatch-sage: light-dark(#DDEBE4, #142721);
+    --swatch-sky-soft: light-dark(#EEF3FA, #18212E);
+    --swatch-rose-soft: light-dark(#FBF3F4, #271A1E);
+    --swatch-sage-soft: light-dark(#EDF5F1, #142620);
+    --surface-winner: light-dark(#FAFBFD, #1D2229);
+    --rose-border-val: light-dark(#9F3A4C, #B35568);
+    --scrollbar-track: light-dark(#EDEBE3, #16191D);
+    --scrollbar-thumb: light-dark(#94A0B4, #4B5563);
+  }
+
+  /* MANDATORY: follow system by default, override from <meta name="color-scheme"> */
+  color-scheme: light dark;
+  accent-color: var(--cobalt);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* CSS-driven toggle icon & accessible label branching (works even before JS) */
+.theme-opt-to-light {
+  display: none;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-opt-to-dark {
+  display: none;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-opt-to-light {
+  display: inline-flex;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-opt-to-dark {
+    display: none;
+  }
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-opt-to-light {
+    display: inline-flex;
+  }
 }
 
 @theme inline {
@@ -55,9 +205,18 @@ textarea {
 
 .pop-box {
   background: var(--surface);
-  border: 1.5px solid var(--ink);
+  border: 1.5px solid var(--border-ink);
   border-radius: 16px;
-  box-shadow: 0 3px 0 var(--ink);
+  box-shadow: 0 3px 0 var(--shadow-ink);
+}
+
+.pop-box-winner {
+  background: var(--surface-winner);
+}
+
+.pop-box-error {
+  background: var(--rose);
+  border-color: var(--rose-border-val);
 }
 
 @media (min-width: 640px) {
@@ -72,20 +231,20 @@ textarea {
 
 .pop-lift:hover {
   transform: translateY(-2px);
-  box-shadow: 0 5px 0 var(--ink);
+  box-shadow: 0 5px 0 var(--shadow-ink);
 }
 
 .pop-lift:active {
   transform: translateY(1px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 var(--shadow-ink);
 }
 
 .btn-pop {
   background: var(--cobalt);
   color: #FFFFFF;
-  border: 1.5px solid var(--ink);
+  border: 1.5px solid var(--border-ink);
   border-radius: 999px;
-  box-shadow: 0 3px 0 var(--ink);
+  box-shadow: 0 3px 0 var(--shadow-ink);
   font-weight: 700;
   cursor: pointer;
   transition: transform 110ms ease, box-shadow 110ms ease, background 120ms ease;
@@ -94,12 +253,12 @@ textarea {
 .btn-pop:hover {
   background: var(--cobalt-dark);
   transform: translateY(-1px);
-  box-shadow: 0 4px 0 var(--ink);
+  box-shadow: 0 4px 0 var(--shadow-ink);
 }
 
 .btn-pop:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
+  box-shadow: 0 1px 0 var(--shadow-ink);
 }
 
 .btn-pop:disabled {
@@ -202,5 +361,368 @@ textarea {
   .typing-dot,
   .typing-caret {
     animation: none;
+  }
+}
+
+/* ============================================================================
+   POP-BENTO NOIR DARK MODE SURFACE & INK BRIDGE
+   Applies automatically when pinned to dark OR when OS is dark (unless pinned light).
+   Zero violet/purple/neon — carbon #111315/#191C20, bone ink #F5F6F8, slate border #444C56.
+   ============================================================================ */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  /* Core surfaces */
+  & .bg-white:not(.switch-knob) {
+    background-color: #191C20;
+  }
+  & .bg-white\/95:not(.switch-knob) {
+    background-color: color-mix(in srgb, #191C20 95%, transparent);
+  }
+  & .bg-\[\#F6F5F0\] {
+    background-color: #111315;
+  }
+  & .bg-\[\#F6F5F0\]\/95 {
+    background-color: color-mix(in srgb, #111315 95%, transparent);
+  }
+  & .bg-\[\#FAF9F5\],
+  & .bg-\[\#FAFBFD\],
+  & .bg-\[\#F8FBFF\] {
+    background-color: #22262B;
+  }
+  & .bg-\[\#F0F5FC\],
+  & .bg-\[\#EFF4FC\],
+  & .bg-\[\#EEF3FA\] {
+    background-color: #18212E;
+  }
+  & .bg-\[\#EDF5F1\] {
+    background-color: #142620;
+  }
+
+  /* Semantic Pop-Bento tint surfaces */
+  & .bg-\[\#DCE7F5\] {
+    background-color: #172438;
+  }
+  & .bg-\[\#DCE7F5\]\/45 {
+    background-color: color-mix(in srgb, #172438 65%, transparent);
+  }
+  & .bg-\[\#F3E4B8\] {
+    background-color: #262115;
+  }
+  & .bg-\[\#F3E4B8\]\/40 {
+    background-color: color-mix(in srgb, #262115 70%, transparent);
+  }
+  & .bg-\[\#FBF3DA\] {
+    background-color: #2B2416;
+  }
+  & .bg-\[\#F3DCE0\],
+  & .bg-\[\#FBF3F4\] {
+    background-color: #2A191D;
+  }
+  & .bg-\[\#DDEBE4\] {
+    background-color: #132721;
+  }
+
+  /* High-contrast action fills */
+  & .bg-\[\#1E40AF\] {
+    background-color: #4676F5;
+  }
+  & .bg-\[\#141B29\] {
+    background-color: #F5F6F8;
+  }
+  & .bg-\[\#141B29\].text-white,
+  & .bg-\[\#141B29\] .text-white {
+    color: #111315;
+  }
+  & .bg-\[\#141B29\]\/45 {
+    background-color: rgba(0, 0, 0, 0.72);
+  }
+
+  /* Text colors */
+  & .text-\[\#141B29\] {
+    color: #F5F6F8;
+  }
+  & .text-\[\#3B4454\] {
+    color: #D0D6DF;
+  }
+  & .text-\[\#4C5667\] {
+    color: #AEB5BF;
+  }
+  & .text-\[\#647084\],
+  & .text-\[\#8C96A8\],
+  & .text-\[\#94A0B4\] {
+    color: #8E97A4;
+  }
+  & .text-\[\#1E40AF\] {
+    color: #7FA4FF;
+  }
+  & .text-\[\#1E3A8A\] {
+    color: #B4D3FF;
+  }
+  & .text-\[\#3B2F10\] {
+    color: #F7E09E;
+  }
+  & .text-\[\#7D2434\],
+  & .text-\[\#9F3A4C\] {
+    color: #F7BCC8;
+  }
+  & .text-\[\#174D3C\],
+  & .text-\[\#0F766E\] {
+    color: #8FE8CB;
+  }
+
+  /* Borders & dividers */
+  & .border-\[\#141B29\] {
+    border-color: #444C56;
+  }
+  & .border-\[\#141B29\]\/25,
+  & .border-\[\#141B29\]\/30 {
+    border-color: rgba(148, 163, 184, 0.35);
+  }
+  & .border-\[\#E2E5EB\],
+  & .border-\[\#D6DAE2\],
+  & .border-\[\#CBD5E1\],
+  & .border-\[\#CBD3DF\],
+  & .border-\[\#D6E2F3\] {
+    border-color: #2F353D;
+  }
+  & .border-\[\#9F3A4C\] {
+    border-color: #B35568;
+  }
+  & .bg-\[\#F3E4B8\].border-\[\#141B29\] {
+    border-color: #A0813B;
+  }
+  & .bg-\[\#DDEBE4\].border-\[\#141B29\] {
+    border-color: #358C75;
+  }
+  & .bg-\[\#DCE7F5\].border-\[\#141B29\] {
+    border-color: #436FA8;
+  }
+
+  & .bg-\[\#D6DAE2\] {
+    background-color: #2F353D;
+  }
+  & .divide-\[\#E2E5EB\] > :not(:last-child) {
+    border-color: #2F353D;
+  }
+
+  /* Tactile offset shadows */
+  & .shadow-\[0_2px_0_\#141B29\] {
+    box-shadow: 0 2px 0 #000000;
+  }
+  & .shadow-\[0_3px_0_\#141B29\] {
+    box-shadow: 0 3px 0 #000000;
+  }
+  & .shadow-\[0_4px_0_\#141B29\] {
+    box-shadow: 0 4px 0 #000000;
+  }
+
+  /* Hover & focus states */
+  & .hover\:bg-\[\#F6F5F0\]:hover {
+    background-color: #22262B;
+  }
+  & .hover\:bg-\[\#F3E4B8\]:hover,
+  & .hover\:bg-\[\#EDDA9E\]:hover {
+    background-color: #332B1A;
+  }
+  & .hover\:bg-\[\#DCE7F5\]:hover,
+  & .hover\:bg-\[\#C9DCF2\]:hover {
+    background-color: #1F314D;
+  }
+  & .hover\:bg-\[\#CDE2D7\]:hover,
+  & .hover\:bg-\[\#CBE2D6\]:hover {
+    background-color: #1A362D;
+  }
+  & .hover\:bg-\[\#F3E4B8\]\/40:hover {
+    background-color: #2A2519;
+  }
+  & .hover\:bg-\[\#DCE7F5\]\/45:hover {
+    background-color: #1D2B42;
+  }
+  & .focus\:bg-white:focus {
+    background-color: #191C20;
+  }
+  & .placeholder-\[\#8C96A8\]::placeholder {
+    color: #7D8694;
+  }
+
+  /* Bright gold CTA pill variant (used for "+ Baru" in header) */
+  & .pill-ochre-cta {
+    background-color: #F0D27F;
+    color: #141109;
+    border-color: #444C56;
+  }
+  & .pill-ochre-cta:hover {
+    background-color: #E7C362;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    & .bg-white:not(.switch-knob) {
+      background-color: #191C20;
+    }
+    & .bg-white\/95:not(.switch-knob) {
+      background-color: color-mix(in srgb, #191C20 95%, transparent);
+    }
+    & .bg-\[\#F6F5F0\] {
+      background-color: #111315;
+    }
+    & .bg-\[\#F6F5F0\]\/95 {
+      background-color: color-mix(in srgb, #111315 95%, transparent);
+    }
+    & .bg-\[\#FAF9F5\],
+    & .bg-\[\#FAFBFD\],
+    & .bg-\[\#F8FBFF\] {
+      background-color: #22262B;
+    }
+    & .bg-\[\#F0F5FC\],
+    & .bg-\[\#EFF4FC\],
+    & .bg-\[\#EEF3FA\] {
+      background-color: #18212E;
+    }
+    & .bg-\[\#EDF5F1\] {
+      background-color: #142620;
+    }
+    & .bg-\[\#DCE7F5\] {
+      background-color: #172438;
+    }
+    & .bg-\[\#DCE7F5\]\/45 {
+      background-color: color-mix(in srgb, #172438 65%, transparent);
+    }
+    & .bg-\[\#F3E4B8\] {
+      background-color: #262115;
+    }
+    & .bg-\[\#F3E4B8\]\/40 {
+      background-color: color-mix(in srgb, #262115 70%, transparent);
+    }
+    & .bg-\[\#FBF3DA\] {
+      background-color: #2B2416;
+    }
+    & .bg-\[\#F3DCE0\],
+    & .bg-\[\#FBF3F4\] {
+      background-color: #2A191D;
+    }
+    & .bg-\[\#DDEBE4\] {
+      background-color: #132721;
+    }
+    & .bg-\[\#1E40AF\] {
+      background-color: #4676F5;
+    }
+    & .bg-\[\#141B29\] {
+      background-color: #F5F6F8;
+    }
+    & .bg-\[\#141B29\].text-white,
+    & .bg-\[\#141B29\] .text-white {
+      color: #111315;
+    }
+    & .bg-\[\#141B29\]\/45 {
+      background-color: rgba(0, 0, 0, 0.72);
+    }
+    & .text-\[\#141B29\] {
+      color: #F5F6F8;
+    }
+    & .text-\[\#3B4454\] {
+      color: #D0D6DF;
+    }
+    & .text-\[\#4C5667\] {
+      color: #AEB5BF;
+    }
+    & .text-\[\#647084\],
+    & .text-\[\#8C96A8\],
+    & .text-\[\#94A0B4\] {
+      color: #8E97A4;
+    }
+    & .text-\[\#1E40AF\] {
+      color: #7FA4FF;
+    }
+    & .text-\[\#1E3A8A\] {
+      color: #B4D3FF;
+    }
+    & .text-\[\#3B2F10\] {
+      color: #F7E09E;
+    }
+    & .text-\[\#7D2434\],
+    & .text-\[\#9F3A4C\] {
+      color: #F7BCC8;
+    }
+    & .text-\[\#174D3C\],
+    & .text-\[\#0F766E\] {
+      color: #8FE8CB;
+    }
+    & .border-\[\#141B29\] {
+      border-color: #444C56;
+    }
+    & .border-\[\#141B29\]\/25,
+    & .border-\[\#141B29\]\/30 {
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+    & .border-\[\#E2E5EB\],
+    & .border-\[\#D6DAE2\],
+    & .border-\[\#CBD5E1\],
+    & .border-\[\#CBD3DF\],
+    & .border-\[\#D6E2F3\] {
+      border-color: #2F353D;
+    }
+    & .border-\[\#9F3A4C\] {
+      border-color: #B35568;
+    }
+    & .bg-\[\#F3E4B8\].border-\[\#141B29\] {
+      border-color: #A0813B;
+    }
+    & .bg-\[\#DDEBE4\].border-\[\#141B29\] {
+      border-color: #358C75;
+    }
+    & .bg-\[\#DCE7F5\].border-\[\#141B29\] {
+      border-color: #436FA8;
+    }
+    & .bg-\[\#D6DAE2\] {
+      background-color: #2F353D;
+    }
+    & .divide-\[\#E2E5EB\] > :not(:last-child) {
+      border-color: #2F353D;
+    }
+    & .shadow-\[0_2px_0_\#141B29\] {
+      box-shadow: 0 2px 0 #000000;
+    }
+    & .shadow-\[0_3px_0_\#141B29\] {
+      box-shadow: 0 3px 0 #000000;
+    }
+    & .shadow-\[0_4px_0_\#141B29\] {
+      box-shadow: 0 4px 0 #000000;
+    }
+    & .hover\:bg-\[\#F6F5F0\]:hover {
+      background-color: #22262B;
+    }
+    & .hover\:bg-\[\#F3E4B8\]:hover,
+    & .hover\:bg-\[\#EDDA9E\]:hover {
+      background-color: #332B1A;
+    }
+    & .hover\:bg-\[\#DCE7F5\]:hover,
+    & .hover\:bg-\[\#C9DCF2\]:hover {
+      background-color: #1F314D;
+    }
+    & .hover\:bg-\[\#CDE2D7\]:hover,
+    & .hover\:bg-\[\#CBE2D6\]:hover {
+      background-color: #1A362D;
+    }
+    & .hover\:bg-\[\#F3E4B8\]\/40:hover {
+      background-color: #2A2519;
+    }
+    & .hover\:bg-\[\#DCE7F5\]\/45:hover {
+      background-color: #1D2B42;
+    }
+    & .focus\:bg-white:focus {
+      background-color: #191C20;
+    }
+    & .placeholder-\[\#8C96A8\]::placeholder {
+      color: #7D8694;
+    }
+    & .pill-ochre-cta {
+      background-color: #F0D27F;
+      color: #141109;
+      border-color: #444C56;
+    }
+    & .pill-ochre-cta:hover {
+      background-color: #E7C362;
+    }
   }
 }

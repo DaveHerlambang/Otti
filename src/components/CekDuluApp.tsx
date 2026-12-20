@@ -21,8 +21,10 @@ import {
   OttiPetOverlay,
   type OttiReactionEvent,
 } from "./OttiPetOverlay";
+import { ThemeToggle } from "./ThemeToggle";
 import { VipModal } from "./VipModal";
 import { PRESET_CARDS, PRESET_DATASETS, type PresetKey } from "@/lib/presets";
+import { getAdaptiveSwatch } from "@/lib/swatch";
 import { APP_VERSION } from "@/lib/version";
 import type {
   CompareMeta,
@@ -527,7 +529,9 @@ export function CekDuluApp() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <ThemeToggle />
+
             <button
               type="button"
               onClick={() => setVipModalOpen(true)}
@@ -554,7 +558,7 @@ export function CekDuluApp() {
               <button
                 type="button"
                 onClick={handleReset}
-                className="text-[12px] sm:text-[13px] font-extrabold px-3 sm:px-4 py-1.5 rounded-full bg-[#F3E4B8] border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] cursor-pointer hover:bg-[#EDDA9E] whitespace-nowrap"
+                className="pill-ochre-cta text-[12px] sm:text-[13px] font-extrabold px-3 sm:px-4 py-1.5 rounded-full bg-[#F3E4B8] border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] cursor-pointer hover:bg-[#EDDA9E] whitespace-nowrap"
               >
                 <span className="sm:hidden">+ Baru</span>
                 <span className="hidden sm:inline">
@@ -629,7 +633,7 @@ export function CekDuluApp() {
             </div>
 
             {errorMsg && (
-              <div className="pop-box !bg-[#FBF3F4] !border-[#9F3A4C] px-4 py-3 text-[13.5px] sm:text-[14px] font-bold text-[#7D2434]">
+              <div className="pop-box pop-box-error px-4 py-3 text-[13.5px] sm:text-[14px] font-bold text-[#7D2434]">
                 {errorMsg}
               </div>
             )}
@@ -734,7 +738,7 @@ export function CekDuluApp() {
                           setMaxBudget(ex.budget);
                           setErrorMsg(null);
                         }}
-                        style={{ background: ex.cardBg }}
+                        style={{ background: getAdaptiveSwatch(ex.cardBg) }}
                         className="pop-box pop-lift p-3.5 sm:p-4 text-left cursor-pointer space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1107,7 +1111,7 @@ export function CekDuluApp() {
                     key={p.key}
                     type="button"
                     onClick={() => handlePickPreset(p.key)}
-                    style={{ background: p.cardBg }}
+                    style={{ background: getAdaptiveSwatch(p.cardBg) }}
                     className={`pop-box pop-lift p-3.5 sm:p-4 text-left cursor-pointer space-y-1.5 ${
                       activePreset === p.key ? "ring-2 ring-[#1E40AF]" : ""
                     }`}

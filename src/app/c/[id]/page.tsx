@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeftRight, Calendar } from "lucide-react";
 import { ComparisonWorkspace } from "@/components/ComparisonWorkspace";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { getSharedComparison } from "@/lib/storage";
 import { APP_VERSION } from "@/lib/version";
 
@@ -130,13 +131,16 @@ export default function SharedComparisonPage({ params }: SharePageProps) {
             </span>
           </Link>
 
-          <Link
-            href="/"
-            className="btn-pop px-3.5 sm:px-4 py-2 text-[12.5px] sm:text-[13px] inline-flex items-center gap-1.5 no-underline shrink-0"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-            <span>Bandingin barang lain</span>
-          </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle />
+            <Link
+              href="/"
+              className="btn-pop px-3.5 sm:px-4 py-2 text-[12.5px] sm:text-[13px] inline-flex items-center gap-1.5 no-underline shrink-0"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Bandingin barang lain</span>
+            </Link>
+          </div>
         </div>
       </header>
 

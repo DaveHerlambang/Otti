@@ -51,12 +51,52 @@ export const GroundingSourceSchema = z.object({
 });
 export type GroundingSource = z.infer<typeof GroundingSourceSchema>;
 
+export const CategoryKeySchema = z.enum([
+  "skincare",
+  "gadget",
+  "kos",
+  "fnb",
+  "daily_gear",
+  "other",
+]);
+export type CategoryKey = z.infer<typeof CategoryKeySchema>;
+
+export const CostBreakdownSchema = z.object({
+  tagPriceIdr: z.number().nonnegative().optional(),
+  netQty: z.number().positive().optional(),
+  unit: z.string().max(24).optional(),
+  refillPriceIdr: z.number().nonnegative().optional(),
+  monthlyExtraIdr: z.number().nonnegative().optional(),
+  usageMonths: z.number().positive().optional(),
+  computedUnitLabel: z.string().optional(),
+  effectiveCostIdr: z.number().nonnegative().optional(),
+  costBasis: z.enum(["unit", "monthly", "total"]).optional(),
+});
+export type CostBreakdown = z.infer<typeof CostBreakdownSchema>;
+
+export const ItemCitationSchema = z.object({
+  sourceIndices: z.array(z.number().int().nonnegative()).max(4),
+  verified: z.boolean(),
+});
+export type ItemCitation = z.infer<typeof ItemCitationSchema>;
+
+export const SleeperPickSchema = z.object({
+  name: z.string().min(1),
+  approxPrice: z.string().min(1),
+  whyBetter: z.string().min(1),
+  tradeoff: z.string().optional(),
+});
+export type SleeperPick = z.infer<typeof SleeperPickSchema>;
+
 export const ProductItemSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  variantAssumed: z.string().optional(),
   swatch: z.string().min(4),
   tagPrice: z.string().min(1),
   realPrice: z.string().min(1),
+  costData: CostBreakdownSchema.optional(),
+  citation: ItemCitationSchema.optional(),
   scores: z.object({
     balanced: z.number().min(0).max(100),
     hemat: z.number().min(0).max(100),
@@ -70,20 +110,32 @@ export const ProductItemSchema = z.object({
   vibeLine: z.string().min(1),
   good: z.array(z.string().min(1)).min(1).max(4),
   minus: z.string().min(1),
+  longTermIssues: z.string().optional(),
   claim: z.string().min(1),
   reality: z.string().min(1),
   rows: z.record(z.string(), z.string()),
 });
 export type ProductItem = z.infer<typeof ProductItemSchema>;
 
+export const ComparisonTelemetrySchema = z.object({
+  searchQueryCount: z.number().int().nonnegative().optional(),
+  groundedItemCount: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
+});
+export type ComparisonTelemetry = z.infer<typeof ComparisonTelemetrySchema>;
+
 export const ComparisonDatasetSchema = z.object({
   tag: z.string().min(1),
+  category: CategoryKeySchema.optional(),
   headline: z.string().min(1),
+  variantWarning: z.string().nullable().optional(),
+  sleeperPick: SleeperPickSchema.nullable().optional(),
   slots: z.array(z.string()).optional(),
   rowLabels: z.array(RowLabelSchema).min(2).max(7),
   items: z.array(ProductItemSchema).min(2).max(4),
   sources: z.array(GroundingSourceSchema).optional(),
   searchQueries: z.array(z.string()).optional(),
+  telemetry: ComparisonTelemetrySchema.optional(),
   recommendation: PersonalRecommendationSchema.optional(),
 });
 export type ComparisonDataset = z.infer<typeof ComparisonDatasetSchema>;

@@ -181,11 +181,14 @@ export function CekDuluApp() {
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []).slice(0, 4);
+    const input = e.target;
+    const remaining = Math.max(0, 4 - uploadedImages.length);
+    const files = Array.from(input.files ?? []).slice(0, remaining);
+    input.value = "";
     if (!files.length) return;
     try {
       const encoded = await Promise.all(files.map(readFileAsBase64));
-      setUploadedImages(encoded);
+      setUploadedImages((prev) => [...prev, ...encoded].slice(0, 4));
       setActivePreset(null);
       setErrorMsg(null);
     } catch {
@@ -802,53 +805,91 @@ export function CekDuluApp() {
                 </div>
               )}
 
-              {/* Mode C: Screenshot Upload */}
+              {/* Mode C: Screenshot Upload (Append + Thumbnail Previews) */}
               {inputMode === "photo" && (
                 <div className="space-y-3">
-                  <label
-                    htmlFor="screenshot-input"
-                    className="block border-2 border-dashed border-[#141B29] hover:bg-[#DCE7F5]/35 rounded-[14px] sm:rounded-[16px] bg-[#F6F5F0] p-5 sm:p-7 text-center cursor-pointer transition-colors"
-                  >
-                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] bg-[#DCE7F5] border-[1.5px] border-[#141B29] text-[#1E40AF] mx-auto flex items-center justify-center mb-2">
-                      <ImagePlus className="w-5 h-5" />
-                    </div>
-                    <div className="text-[14.5px] sm:text-[15px] font-extrabold">
-                      Tap untuk pilih 2–4 screenshot produk
-                    </div>
-                    <div className="text-[12.5px] sm:text-[13px] text-[#4C5667] mt-1">
-                      Cocok buat screenshot keranjang, etalase toko, atau brosur
-                    </div>
-                    <input
-                      id="screenshot-input"
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={handleFileSelect}
-                      className="hidden"
-                    />
-                  </label>
-                  {uploadedImages.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {uploadedImages.map((img, i) => (
-                        <span
-                          key={i}
-                          className="inline-flex items-center gap-1.5 text-[12px] sm:text-[12.5px] font-bold px-3 py-1 rounded-full bg-[#DDEBE4] text-[#174D3C] border border-[#141B29] max-w-full"
-                        >
-                          <span className="truncate max-w-[180px]">{img.name}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUploadedImages((prev) =>
-                                prev.filter((_, idx) => idx !== i)
-                              )
-                            }
-                            className="bg-transparent border-0 cursor-pointer text-[#174D3C] font-black shrink-0"
+                  <input
+                    id="screenshot-input"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={uploadedImages.length >= 4}
+                    onChange={handleFileSelect}
+                    className="hidden"
+                  />
+
+                  {uploadedImages.length === 0 ? (
+                    <label
+                      htmlFor="screenshot-input"
+                      className="block border-2 border-dashed border-[#141B29] hover:bg-[#DCE7F5]/35 rounded-[14px] sm:rounded-[16px] bg-[#F6F5F0] p-5 sm:p-7 text-center cursor-pointer transition-colors"
+                    >
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] bg-[#DCE7F5] border-[1.5px] border-[#141B29] text-[#1E40AF] mx-auto flex items-center justify-center mb-2">
+                        <ImagePlus className="w-5 h-5" />
+                      </div>
+                      <div className="text-[14.5px] sm:text-[15px] font-extrabold">
+                        Tap untuk upload screenshot produk (maks 4)
+                      </div>
+                      <div className="text-[12.5px] sm:text-[13px] text-[#4C5667] mt-1">
+                        Bisa tambah satu per satu — cocok buat keranjang, etalase toko, atau brosur
+                      </div>
+                    </label>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                        {uploadedImages.map((img, i) => (
+                          <div
+                            key={`${img.name}-${i}`}
+                            className="relative rounded-[13px] border-[1.5px] border-[#141B29] bg-white shadow-[0_2px_0_#141B29] overflow-hidden flex flex-col"
                           >
-                            ×
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                            <div className="relative aspect-[4/3] bg-[#F6F5F0] overflow-hidden border-b border-[#141B29]/15">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={`data:${img.mimeType};base64,${img.base64}`}
+                                alt={img.name}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute left-1.5 top-1.5 text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-full bg-white/95 text-[#141B29] border border-[#141B29]">
+                                #{i + 1}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Hapus screenshot ${img.name}`}
+                                onClick={() =>
+                                  setUploadedImages((prev) =>
+                                    prev.filter((_, idx) => idx !== i)
+                                  )
+                                }
+                                className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-white hover:bg-[#F3DCE0] text-[#141B29] hover:text-[#7D2434] border-[1.5px] border-[#141B29] cursor-pointer flex items-center justify-center transition-colors"
+                              >
+                                <X className="w-3.5 h-3.5 stroke-[2.75]" />
+                              </button>
+                            </div>
+                            <div
+                              title={img.name}
+                              className="px-2 py-1.5 text-[11px] font-bold text-[#3B4454] truncate bg-white"
+                            >
+                              {img.name}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {uploadedImages.length < 4 ? (
+                        <label
+                          htmlFor="screenshot-input"
+                          className="w-full min-h-[44px] px-4 py-2.5 rounded-[13px] border-2 border-dashed border-[#141B29] bg-[#F6F5F0] hover:bg-[#DCE7F5]/40 text-[#1E40AF] text-[13px] sm:text-[13.5px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-4 h-4 stroke-[2.75]" />
+                          <span>
+                            Tambah screenshot lagi ({uploadedImages.length}/4)
+                          </span>
+                        </label>
+                      ) : (
+                        <div className="text-[12px] font-bold text-[#4C5667] text-center bg-[#F6F5F0] border border-[#141B29]/25 rounded-[11px] px-3 py-2">
+                          Maksimal 4 screenshot terpasang — klik tombol × di foto kalau mau ganti.
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

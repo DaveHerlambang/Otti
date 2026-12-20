@@ -1,0 +1,367 @@
+import type {
+  CategoryKey,
+  CostBreakdown,
+  GroundingSource,
+  ItemCitation,
+  ProductItem,
+} from "./schema";
+
+export interface RawGroundingSupport {
+  text: string;
+  chunkIndices: number[];
+}
+
+interface NormalizedUnit {
+  canonicalUnit: string;
+  family: "mass_vol" | "count" | "monthly" | "other";
+  multiplier: number;
+}
+
+export function formatIdr(amount: number): string {
+  if (!Number.isFinite(amount) || amount < 0) return "Rp 0";
+  const rounded = Math.round(amount);
+  const formatted = rounded
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `Rp ${formatted}`;
+}
+
+function normalizeUnit(rawUnit?: string): NormalizedUnit | null {
+  if (!rawUnit) return null;
+  const u = rawUnit.trim().toLowerCase().replace(/^\//, "");
+  if (!u) return null;
+
+  if (["g", "gr", "gram", "grams"].includes(u)) {
+    return { canonicalUnit: "g", family: "mass_vol", multiplier: 1 };
+  }
+  if (["kg", "kilogram"].includes(u)) {
+    return { canonicalUnit: "g", family: "mass_vol", multiplier: 1000 };
+  }
+  if (["ml", "cc"].includes(u)) {
+    return { canonicalUnit: "ml", family: "mass_vol", multiplier: 1 };
+  }
+  if (["l", "liter", "litre"].includes(u)) {
+    return { canonicalUnit: "ml", family: "mass_vol", multiplier: 1000 };
+  }
+  if (["pcs", "pc", "lembar", "sheet", "kapsul", "tablet", "sachet", "porsi", "butir", "pasang"].includes(u)) {
+    return { canonicalUnit: u === "pc" ? "pcs" : u, family: "count", multiplier: 1 };
+  }
+  if (["bulan", "bln", "month", "mo"].includes(u)) {
+    return { canonicalUnit: "bln", family: "monthly", multiplier: 1 };
+  }
+  return { canonicalUnit: u, family: "other", multiplier: 1 };
+}
+
+/**
+ * Computes deterministic Indonesian Rupiah unit-cost / monthly / 12-month TCO
+ * from raw numeric `costData` fields so arithmetic never relies on LLM math.
+ */
+export function computeItemCostBreakdown(
+  costData?: CostBreakdown,
+  category?: CategoryKey
+): CostBreakdown | undefined {
+  if (!costData) return undefined;
+
+  const tagPrice =
+    typeof costData.tagPriceIdr === "number" &&
+    Number.isFinite(costData.tagPriceIdr) &&
+    costData.tagPriceIdr > 0
+      ? costData.tagPriceIdr
+      : undefined;
+
+  if (tagPrice === undefined) return costData;
+
+  const unitInfo = normalizeUnit(costData.unit);
+  const netQty =
+    typeof costData.netQty === "number" &&
+    Number.isFinite(costData.netQty) &&
+    costData.netQty > 0
+      ? costData.netQty
+      : undefined;
+  const refillPrice =
+    typeof costData.refillPriceIdr === "number" &&
+    Number.isFinite(costData.refillPriceIdr) &&
+    costData.refillPriceIdr > 0
+      ? costData.refillPriceIdr
+      : undefined;
+  const monthlyExtra =
+    typeof costData.monthlyExtraIdr === "number" &&
+    Number.isFinite(costData.monthlyExtraIdr) &&
+    costData.monthlyExtraIdr > 0
+      ? costData.monthlyExtraIdr
+      : 0;
+  const usageMonths =
+    typeof costData.usageMonths === "number" &&
+    Number.isFinite(costData.usageMonths) &&
+    costData.usageMonths > 0
+      ? costData.usageMonths
+      : undefined;
+
+  // Case 1: Monthly recurring (kos, internet, subscription)
+  if (category === "kos" || unitInfo?.family === "monthly") {
+    const monthlyTotal = Math.round(tagPrice + monthlyExtra);
+    const label =
+      monthlyExtra > 0
+        ? `${formatIdr(monthlyTotal)}/bln (+${formatIdr(monthlyExtra)} ekstra)`
+        : `${formatIdr(monthlyTotal)}/bln`;
+    return {
+      ...costData,
+      computedUnitLabel: label,
+      effectiveCostIdr: monthlyTotal,
+      costBasis: "monthly",
+    };
+  }
+
+  // Case 2: Consumable unit-cost (skincare g/ml, F&B, sachets, sheets)
+  if (
+    netQty &&
+    unitInfo &&
+    (unitInfo.family === "mass_vol" || unitInfo.family === "count")
+  ) {
+    const normalizedQty = netQty * unitInfo.multiplier;
+    const perUnit = tagPrice / normalizedQty;
+    const refillPerUnit = refillPrice ? refillPrice / normalizedQty : undefined;
+
+    const label = refillPerUnit
+      ? `${formatIdr(perUnit)}/${unitInfo.canonicalUnit} (refill ${formatIdr(refillPerUnit)}/${unitInfo.canonicalUnit})`
+      : `${formatIdr(perUnit)}/${unitInfo.canonicalUnit} (${Math.round(normalizedQty)}${unitInfo.canonicalUnit})`;
+
+    return {
+      ...costData,
+      computedUnitLabel: label,
+      effectiveCostIdr: Math.round(refillPerUnit ?? perUnit),
+      costBasis: "unit",
+    };
+  }
+
+  // Case 3: Hardware / durable goods with refill or 12-month operating extra
+  if ((refillPrice && usageMonths) || monthlyExtra > 0) {
+    const refillsPerYear =
+      refillPrice && usageMonths
+        ? Math.max(0, Math.floor(12 / usageMonths) - 1)
+        : 0;
+    const annualExtra = Math.round(
+      refillsPerYear * (refillPrice ?? 0) + monthlyExtra * 12
+    );
+    const tco12m = Math.round(tagPrice + annualExtra);
+    return {
+      ...costData,
+      computedUnitLabel:
+        tco12m > tagPrice
+          ? `${formatIdr(tco12m)} (estimasi 1 thn)`
+          : formatIdr(tagPrice),
+      effectiveCostIdr: tco12m,
+      costBasis: "total",
+    };
+  }
+
+  if (refillPrice) {
+    const withFirstRefill = Math.round(tagPrice + refillPrice);
+    return {
+      ...costData,
+      computedUnitLabel: `${formatIdr(withFirstRefill)} (termasuk +${formatIdr(refillPrice)} aksesori/refill)`,
+      effectiveCostIdr: withFirstRefill,
+      costBasis: "total",
+    };
+  }
+
+  return {
+    ...costData,
+    computedUnitLabel: formatIdr(tagPrice),
+    effectiveCostIdr: Math.round(tagPrice),
+    costBasis: "total",
+  };
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+/**
+ * Applies deterministic TCO calculation to every item and calibrates `scores.hemat`
+ * plus Sweet Spot 2D Map `coords.x` monotonically when all items share the same
+ * comparable cost basis — preventing LLM contradictions between `hemat` and `x`.
+ */
+export function calibrateCostMetrics(
+  items: ProductItem[],
+  category?: CategoryKey
+): ProductItem[] {
+  const enriched = items.map((item) => {
+    const computed = computeItemCostBreakdown(item.costData, category);
+    if (!computed?.computedUnitLabel) return item;
+
+    return {
+      ...item,
+      costData: computed,
+      realPrice: computed.computedUnitLabel,
+    };
+  });
+
+  const validCosts = enriched
+    .map((it) => ({
+      id: it.id,
+      cost: it.costData?.effectiveCostIdr,
+      basis: it.costData?.costBasis,
+    }))
+    .filter(
+      (entry): entry is { id: string; cost: number; basis: "unit" | "monthly" | "total" } =>
+        typeof entry.cost === "number" &&
+        Number.isFinite(entry.cost) &&
+        entry.cost > 0 &&
+        Boolean(entry.basis)
+    );
+
+  // Only override scores.hemat and coords.x if ALL items have valid, same-basis costs
+  if (validCosts.length !== enriched.length || validCosts.length < 2) {
+    return enriched;
+  }
+
+  const firstBasis = validCosts[0].basis;
+  const allSameBasis = validCosts.every((v) => v.basis === firstBasis);
+  if (!allSameBasis) {
+    return enriched;
+  }
+
+  const minCost = Math.min(...validCosts.map((v) => v.cost));
+  const maxCost = Math.max(...validCosts.map((v) => v.cost));
+  const costMap = new Map(validCosts.map((v) => [v.id, v.cost]));
+
+  return enriched.map((item) => {
+    const cost = costMap.get(item.id)!;
+    if (maxCost === minCost) {
+      return {
+        ...item,
+        scores: { ...item.scores, hemat: 80 },
+        coords: { ...item.coords, x: 56 },
+      };
+    }
+
+    // Use log-ratio normalization so a 3x price gap maps smoothly without cramping
+    const logMin = Math.log(minCost);
+    const logMax = Math.log(maxCost);
+    const logCur = Math.log(cost);
+    // cheapness: 1 = cheapest in set, 0 = most expensive in set
+    const cheapness = (logMax - logCur) / (logMax - logMin);
+
+    // Spread scales gently with actual price ratio (e.g. 5% diff shouldn't be 45 vs 94)
+    const ratio = maxCost / minCost;
+    const spreadFactor = Math.min(1, Math.log(ratio) / Math.log(2.5));
+    const hematLow = Math.round(76 - 30 * spreadFactor); // 46..76
+    const hematHigh = Math.round(82 + 12 * spreadFactor); // 82..94
+    const xLow = Math.round(48 - 22 * spreadFactor); // 26..48
+    const xHigh = Math.round(62 + 20 * spreadFactor); // 62..82
+
+    const nextHemat = clamp(hematLow + cheapness * (hematHigh - hematLow), 38, 96);
+    const nextX = clamp(xLow + cheapness * (xHigh - xLow), 22, 84);
+
+    return {
+      ...item,
+      scores: {
+        ...item.scores,
+        hemat: nextHemat,
+      },
+      coords: {
+        ...item.coords,
+        x: nextX,
+      },
+    };
+  });
+}
+
+const STOP_WORDS = new Set([
+  "yang",
+  "dan",
+  "atau",
+  "untuk",
+  "dengan",
+  "dari",
+  "harga",
+  "rp",
+  "mulai",
+  "sekitar",
+  "pro",
+  "plus",
+  "max",
+  "mini",
+  "edition",
+  "series",
+  "versi",
+  "standar",
+  "original",
+  "official",
+]);
+
+function extractMatchTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 3 && !STOP_WORDS.has(tok));
+}
+
+function extractPriceDigits(priceText: string): string[] {
+  const matches = priceText.match(/\d[\d.,]{2,}/g) ?? [];
+  return matches
+    .map((m) => m.replace(/[.,]/g, ""))
+    .filter((d) => d.length >= 4);
+}
+
+/**
+ * Maps Vertex AI `groundingMetadata.groundingSupports` segments onto individual
+ * `ProductItem`s using deduplicated source indices (pointing into `sources[]`).
+ */
+export function mapGroundingSupportsToItems(
+  items: ProductItem[],
+  sources: GroundingSource[],
+  supports: RawGroundingSupport[],
+  rawChunkIndexToSourceIndex: Map<number, number>
+): ProductItem[] {
+  if (sources.length === 0 || supports.length === 0) {
+    return items.map((it) => ({
+      ...it,
+      citation: { sourceIndices: [], verified: false },
+    }));
+  }
+
+  return items.map((item) => {
+    const tokens = extractMatchTokens(item.name);
+    const priceNums = extractPriceDigits(item.tagPrice);
+    const matchedIndices = new Set<number>();
+
+    for (const sup of supports) {
+      const segLower = sup.text.toLowerCase();
+      const segDigits = sup.text.replace(/[.,]/g, "");
+
+      let tokenHits = 0;
+      for (const tok of tokens) {
+        if (segLower.includes(tok)) tokenHits += 1;
+      }
+
+      const requiredHits = tokens.length <= 2 ? 1 : 2;
+      const priceHit = priceNums.some((p) => segDigits.includes(p));
+
+      if (tokenHits >= requiredHits || (tokenHits >= 1 && priceHit)) {
+        for (const rawIdx of sup.chunkIndices) {
+          const mapped = rawChunkIndexToSourceIndex.get(rawIdx);
+          if (mapped !== undefined && mapped < sources.length) {
+            matchedIndices.add(mapped);
+          }
+        }
+      }
+    }
+
+    const sourceIndices = Array.from(matchedIndices)
+      .sort((a, b) => a - b)
+      .slice(0, 3);
+
+    const citation: ItemCitation = {
+      sourceIndices,
+      verified: sourceIndices.length > 0,
+    };
+
+    return {
+      ...item,
+      citation,
+    };
+  });
+}

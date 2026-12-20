@@ -68,6 +68,7 @@ interface ComparisonWorkspaceProps {
   initialPriority?: string;
   initialBudget?: string;
   vipCode?: string | null;
+  isAuditing?: boolean;
   onDatasetChange?: (next: ComparisonDataset) => void;
   onOttiReact?: (tag: "bs_alert" | "celebrate", bubble?: string) => void;
 }
@@ -78,15 +79,17 @@ export function ComparisonWorkspace({
   initialPriority = "",
   initialBudget = "",
   vipCode = null,
+  isAuditing = false,
   onDatasetChange,
   onOttiReact,
 }: ComparisonWorkspaceProps) {
   const [activeView, setActiveView] = useState<ViewMode>("cards");
-  const [recommendation, setRecommendation] =
-    useState<PersonalRecommendation | null>(dataset.recommendation ?? null);
-  const [activeVibe, setActiveVibe] = useState<VibeKey>(
-    dataset.recommendation ? "custom" : "balanced"
-  );
+  const [overrideRec, setOverrideRec] =
+    useState<PersonalRecommendation | null>(null);
+  const [userPickedVibe, setUserPickedVibe] = useState<VibeKey | null>(null);
+  const recommendation = overrideRec ?? dataset.recommendation ?? null;
+  const activeVibe: VibeKey =
+    userPickedVibe ?? (recommendation ? "custom" : "balanced");
   const [customPanelOpen, setCustomPanelOpen] = useState(false);
   const [customPriorityInput, setCustomPriorityInput] =
     useState(initialPriority);
@@ -215,9 +218,9 @@ export function ComparisonWorkspace({
         return;
       }
 
-      setRecommendation(json.recommendation);
+      setOverrideRec(json.recommendation);
       setRecLatencyMs(json.meta.latencyMs);
-      setActiveVibe("custom");
+      setUserPickedVibe("custom");
       setCustomPanelOpen(false);
       if (json.recommendation.recommendedItemId) {
         setSelectedMapId(json.recommendation.recommendedItemId);
@@ -287,8 +290,8 @@ export function ComparisonWorkspace({
       }
 
       onDatasetChange?.(json.dataset);
-      setRecommendation(null);
-      if (activeVibe === "custom") setActiveVibe("balanced");
+      setOverrideRec(null);
+      if (activeVibe === "custom") setUserPickedVibe("balanced");
       setNewCandidateInput("");
       setAddPanelOpen(false);
       setSelectedMapId(json.addedItemId);
@@ -530,6 +533,20 @@ export function ComparisonWorkspace({
             <h2 className="text-[20px] sm:text-[28px] font-extrabold leading-[1.2] tracking-tight mt-2 text-[#141B29]">
               {dataset.headline}
             </h2>
+            {isAuditing && (
+              <div
+                className="mt-2.5 inline-flex items-center gap-2.5 rounded-full border-[1.5px] border-[#141B29] bg-[#F3E4B8] px-3.5 py-1.5 text-[12px] sm:text-[12.5px] font-extrabold text-[#141B29] fade-in"
+                role="status"
+                aria-live="polite"
+              >
+                <span>Tahap 2/2 · Otti lagi bedah klaim iklan &amp; cek jebakan</span>
+                <span className="inline-flex items-center gap-1 pt-0.5">
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-3 sm:flex gap-1.5 w-full lg:w-auto shrink-0">
@@ -573,7 +590,7 @@ export function ComparisonWorkspace({
                   key={v.key}
                   type="button"
                   onClick={() => {
-                    setActiveVibe(v.key);
+                    setUserPickedVibe(v.key);
                     setCustomPanelOpen(false);
                   }}
                   className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-bold border-[1.5px] border-[#141B29] cursor-pointer transition-colors ${
@@ -591,7 +608,7 @@ export function ComparisonWorkspace({
               onClick={() => {
                 setAddPanelOpen(false);
                 if (recommendation && activeVibe !== "custom") {
-                  setActiveVibe("custom");
+                  setUserPickedVibe("custom");
                   setCustomPanelOpen(false);
                 } else {
                   setCustomPanelOpen((prev) => !prev);
@@ -1146,7 +1163,8 @@ export function ComparisonWorkspace({
                           </>
                         ) : (
                           <>
-                            Bongkar <ChevronDown className="w-3 h-3" />
+                            {isAuditing ? "Lagi dibedah..." : "Bongkar"}{" "}
+                            <ChevronDown className="w-3 h-3" />
                           </>
                         )}
                       </span>
@@ -1292,7 +1310,8 @@ export function ComparisonWorkspace({
                           </>
                         ) : (
                           <>
-                            Bongkar <ChevronDown className="w-3.5 h-3.5" />
+                            {isAuditing ? "Lagi dibedah..." : "Bongkar"}{" "}
+                            <ChevronDown className="w-3.5 h-3.5" />
                           </>
                         )}
                       </span>

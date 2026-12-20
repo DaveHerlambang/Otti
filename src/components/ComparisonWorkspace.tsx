@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { createPortal } from "react-dom";
 import {
@@ -12,16 +12,22 @@ import {
   ExternalLink,
   Globe,
   Loader2,
+  MessageCircle,
+  Plus,
   Search,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Wallet,
   X,
 } from "lucide-react";
 import type {
+  AddContenderResponse,
+  AskFollowUpResponse,
   BudgetFit,
   CompareMeta,
   ComparisonDataset,
+  FollowUpTurn,
   PersonalRecommendation,
   PresetVibeKey,
   ProductItem,
@@ -62,6 +68,7 @@ interface ComparisonWorkspaceProps {
   initialPriority?: string;
   initialBudget?: string;
   vipCode?: string | null;
+  onDatasetChange?: (next: ComparisonDataset) => void;
   onOttiReact?: (tag: "bs_alert" | "celebrate", bubble?: string) => void;
 }
 
@@ -71,6 +78,7 @@ export function ComparisonWorkspace({
   initialPriority = "",
   initialBudget = "",
   vipCode = null,
+  onDatasetChange,
   onOttiReact,
 }: ComparisonWorkspaceProps) {
   const [activeView, setActiveView] = useState<ViewMode>("cards");
@@ -95,6 +103,49 @@ export function ComparisonWorkspace({
   const [selectedMapId, setSelectedMapId] = useState<string>(
     dataset.recommendation?.recommendedItemId ?? dataset.items[0]?.id ?? ""
   );
+
+  // Phase 2: Incremental "+ Tambah penantang" state
+  const [addPanelOpen, setAddPanelOpen] = useState(false);
+  const [newCandidateInput, setNewCandidateInput] = useState("");
+  const [isAddingContender, setIsAddingContender] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  // Phase 2: Smart Clarifier chip loading indicator
+  const [activeClarifier, setActiveClarifier] = useState<string | null>(null);
+
+  // Phase 2: Bounded Follow-Up Q&A ("Tanya Lanjutan ke Otti", max 3 turns)
+  const [askOpen, setAskOpen] = useState(false);
+  const [askInput, setAskInput] = useState("");
+  const [askHistory, setAskHistory] = useState<
+    Array<FollowUpTurn & { suggestedPickId?: string | null }>
+  >([]);
+  const [remainingTurns, setRemainingTurns] = useState(3);
+  const [isAsking, setIsAsking] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [typingState, setTypingState] = useState<{
+    turnIndex: number;
+    visibleChars: number;
+  } | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!typingState) return;
+    const targetTurn = askHistory[typingState.turnIndex];
+    if (!targetTurn) return;
+
+    const totalLen = targetTurn.text.length;
+    const step = Math.max(2, Math.ceil(totalLen / 55));
+    const timer = window.setTimeout(() => {
+      setTypingState((prev) => {
+        if (!prev || prev.turnIndex !== typingState.turnIndex) return prev;
+        const nextChars = prev.visibleChars + step;
+        if (nextChars >= totalLen) return null;
+        return { turnIndex: prev.turnIndex, visibleChars: nextChars };
+      });
+    }, 22);
+
+    return () => window.clearTimeout(timer);
+  }, [typingState, askHistory]);
 
   function getItemScore(item: ProductItem): number {
     if (activeVibe === "custom" && recommendation) {
@@ -128,13 +179,11 @@ export function ComparisonWorkspace({
     );
   }, [dataset.items, recommendation]);
 
-  async function handleRunRecommendation(e: React.FormEvent) {
-    e.preventDefault();
+  async function runRecommendationRequest(
+    priorityText: string,
+    budgetText: string
+  ) {
     setRecError(null);
-
-    const priorityText = customPriorityInput.trim();
-    const budgetText = maxBudgetInput.trim();
-
     if (priorityText.length < 3 && budgetText.length < 2) {
       setRecError(
         "Isi minimal salah satu ya: priority kamu atau batas budget maksimal."
@@ -172,7 +221,7 @@ export function ComparisonWorkspace({
       setCustomPanelOpen(false);
       if (json.recommendation.recommendedItemId) {
         setSelectedMapId(json.recommendation.recommendedItemId);
-        onOttiReact?.("celebrate", "Ketemu yang pas buat budget kamu!");
+        onOttiReact?.("celebrate", "Ketemu yang pas buat kondisi kamu!");
       } else {
         onOttiReact?.("bs_alert", "Skip dulu, gak ada yang masuk budget!");
       }
@@ -180,6 +229,144 @@ export function ComparisonWorkspace({
       setRecError("Koneksi lagi bermasalah. Coba klik lagi sebentar ya.");
     } finally {
       setIsRecommending(false);
+      setActiveClarifier(null);
+    }
+  }
+
+  async function handleRunRecommendation(e: React.FormEvent) {
+    e.preventDefault();
+    await runRecommendationRequest(
+      customPriorityInput.trim(),
+      maxBudgetInput.trim()
+    );
+  }
+
+  async function handleClarifierClick(question: string) {
+    if (isRecommending) return;
+    setActiveClarifier(question);
+    setCustomPriorityInput(question);
+    await runRecommendationRequest(question, maxBudgetInput.trim());
+  }
+
+  async function handleAddContender(e: React.FormEvent) {
+    e.preventDefault();
+    setAddError(null);
+    const candidate = newCandidateInput.trim();
+    if (candidate.length < 2) {
+      setAddError("Ketik nama produk atau tempel URL produk dulu ya.");
+      return;
+    }
+    if (dataset.items.length >= 4) {
+      setAddError("Maksimal 4 barang dalam satu perbandingan ya.");
+      return;
+    }
+
+    setIsAddingContender(true);
+    try {
+      const res = await fetch("/api/compare/add", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify({
+          dataset,
+          candidate,
+          vipCode: vipCode ?? undefined,
+        }),
+      });
+
+      const json = (await res.json()) as AddContenderResponse & {
+        error?: string;
+      };
+      if (!res.ok) {
+        setAddError(
+          json.error || "Gagal nambahin penantang baru. Coba lagi ya."
+        );
+        return;
+      }
+
+      onDatasetChange?.(json.dataset);
+      setRecommendation(null);
+      if (activeVibe === "custom") setActiveVibe("balanced");
+      setNewCandidateInput("");
+      setAddPanelOpen(false);
+      setSelectedMapId(json.addedItemId);
+      const fallbackLeftId =
+        ranked[0]?.id ?? json.dataset.items[0]?.id ?? json.addedItemId;
+      setMobilePair((prev) => [prev?.[0] ?? fallbackLeftId, json.addedItemId]);
+      onOttiReact?.("celebrate", "Penantang baru masuk ring! Coba cek deh!");
+    } catch {
+      setAddError("Koneksi lagi putus. Coba klik lagi sebentar ya.");
+    } finally {
+      setIsAddingContender(false);
+    }
+  }
+
+  async function handleAskFollowUp(e: React.FormEvent) {
+    e.preventDefault();
+    setAskError(null);
+    const q = askInput.trim();
+    if (q.length < 3 || isAsking || remainingTurns <= 0) return;
+
+    const cleanHistory: FollowUpTurn[] = askHistory.map((h) => ({
+      role: h.role,
+      text: h.text,
+    }));
+    const nextOttiIndex = cleanHistory.length + 1;
+
+    setTypingState(null);
+    setPendingQuestion(q);
+    setAskInput("");
+    setIsAsking(true);
+    try {
+      const res = await fetch("/api/compare/ask", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify({
+          dataset,
+          question: q,
+          history: cleanHistory,
+          vipCode: vipCode ?? undefined,
+        }),
+      });
+      const json = (await res.json()) as AskFollowUpResponse & {
+        error?: string;
+      };
+      if (!res.ok) {
+        setAskError(json.error || "Gagal tanya ke Otti. Coba ulang ya.");
+        setAskInput(q);
+        return;
+      }
+
+      setAskHistory((prev) => [
+        ...prev,
+        { role: "user", text: q },
+        {
+          role: "otti",
+          text: json.answer,
+          suggestedPickId: json.suggestedPickId,
+        },
+      ]);
+      setRemainingTurns(json.remainingTurns);
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      if (!prefersReducedMotion && json.answer.length > 0) {
+        setTypingState({ turnIndex: nextOttiIndex, visibleChars: 0 });
+      }
+      if (json.suggestedPickId) {
+        onOttiReact?.("celebrate", "Nih jawaban jujur Otti buat pertanyaanmu!");
+      }
+    } catch {
+      setAskError("Koneksi lagi bermasalah. Coba kirim ulang ya.");
+      setAskInput(q);
+    } finally {
+      setPendingQuestion(null);
+      setIsAsking(false);
     }
   }
 
@@ -402,6 +589,7 @@ export function ComparisonWorkspace({
             <button
               type="button"
               onClick={() => {
+                setAddPanelOpen(false);
                 if (recommendation && activeVibe !== "custom") {
                   setActiveVibe("custom");
                   setCustomPanelOpen(false);
@@ -420,6 +608,24 @@ export function ComparisonWorkspace({
                 {recommendation ? "Custom & budget" : "+ Custom & budget"}
               </span>
             </button>
+            {dataset.items.length < 4 && onDatasetChange && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomPanelOpen(false);
+                  setAddPanelOpen((prev) => !prev);
+                  setAddError(null);
+                }}
+                className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                  addPanelOpen
+                    ? "bg-[#141B29] text-white"
+                    : "bg-[#DCE7F5] text-[#1E3A8A] hover:bg-[#C9DCF2]"
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
+                <span>Tambah penantang ({dataset.items.length}/4)</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 bg-[#FAF9F5] md:bg-transparent border border-[#E2E5EB] md:border-0 rounded-[12px] px-3.5 py-2 md:p-0">
@@ -444,6 +650,91 @@ export function ComparisonWorkspace({
             </button>
           </div>
         </div>
+
+        {/* Inline "+ Tambah penantang" Form */}
+        {addPanelOpen && dataset.items.length < 4 && (
+          <form
+            onSubmit={handleAddContender}
+            className="rounded-[14px] border-[1.5px] border-[#141B29] bg-[#FAF9F5] p-3.5 sm:p-4 space-y-3 fade-in"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-[9px] bg-[#DCE7F5] text-[#1E3A8A] border-[1.5px] border-[#141B29] flex items-center justify-center shrink-0">
+                  <Plus className="w-4 h-4 stroke-[2.75]" />
+                </span>
+                <span className="text-[13.5px] sm:text-[14px] font-extrabold text-[#141B29]">
+                  Tambah 1 barang lagi tanpa ngulang dari nol
+                </span>
+              </div>
+              <span className="text-[11.5px] sm:text-[12px] text-[#647084]">
+                Otti cuma cari data barang baru ini
+              </span>
+            </div>
+
+            {addError && (
+              <div className="rounded-[11px] border-[1.5px] border-[#9F3A4C] bg-[#FBF3F4] px-3.5 py-2 text-[13px] font-bold text-[#7D2434]">
+                {addError}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                value={newCandidateInput}
+                onChange={(e) => setNewCandidateInput(e.target.value)}
+                placeholder="Ketik nama produk atau tempel URL terbuka (misal: Sony WH-1000XM5)"
+                disabled={isAddingContender}
+                className="w-full sm:flex-1 h-[44px] rounded-[12px] border-[1.5px] border-[#141B29] bg-white px-3.5 text-[16px] sm:text-[14px] font-semibold text-[#141B29] placeholder:font-normal placeholder-[#8C96A8] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+              />
+              <button
+                type="submit"
+                disabled={isAddingContender || newCandidateInput.trim().length < 2}
+                className="btn-pop h-[44px] px-4 text-[13.5px] inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                {isAddingContender ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Lagi nyari...</span>
+                  </>
+                ) : (
+                  <span>Masukin ke ring</span>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Smart Clarifier Chips (1-tap verdict sharpening, 0 extra search queries) */}
+        {(dataset.clarifierQuestions?.length ?? 0) > 0 && !customPanelOpen && !addPanelOpen && (
+          <div className="pt-3 border-t border-[#E2E5EB] flex flex-wrap items-center gap-2">
+            <span className="text-[12px] font-bold text-[#4C5667]">
+              Biar makin pas, kondisi kamu yang mana?
+            </span>
+            {dataset.clarifierQuestions!.map((q, qi) => {
+              const loadingThis = isRecommending && activeClarifier === q;
+              const isPicked =
+                activeVibe === "custom" &&
+                recommendation?.prioritySummary &&
+                customPriorityInput === q;
+              return (
+                <button
+                  key={qi}
+                  type="button"
+                  disabled={isRecommending}
+                  onClick={() => handleClarifierClick(q)}
+                  className={`px-3 py-1 rounded-full text-[12px] font-bold border border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                    isPicked
+                      ? "bg-[#1E40AF] text-white"
+                      : "bg-[#F6F5F0] hover:bg-[#F3E4B8] text-[#141B29]"
+                  }`}
+                >
+                  {loadingThis && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{q}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Inline Custom Priority & Budget Form */}
         {customPanelOpen && (
@@ -1407,6 +1698,160 @@ export function ComparisonWorkspace({
           </aside>
         </div>
       )}
+
+      {/* BOUNDED FOLLOW-UP Q&A ("Tanya Lanjutan ke Otti", max 3 turns, 0 search queries) */}
+      <div data-otti-ledge className="pop-box overflow-hidden bg-white">
+        <button
+          type="button"
+          onClick={() => setAskOpen((prev) => !prev)}
+          className="w-full px-5 sm:px-6 py-4 bg-[#FAF9F5] hover:bg-[#F3E4B8]/40 border-0 cursor-pointer flex items-center justify-between gap-3 text-left transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-[10px] bg-[#DCE7F5] border-[1.5px] border-[#141B29] text-[#1E40AF] flex items-center justify-center shrink-0">
+              <MessageCircle className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[15px] sm:text-[16px] font-extrabold text-[#141B29]">
+                Tanya lanjutan ke Otti
+              </div>
+              <div className="text-[12px] sm:text-[12.5px] text-[#4C5667]">
+                Masih bingung soal skenario spesifikmu? Tanya langsung dari data di atas ({remainingTurns}/3 sisa).
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[12px] font-extrabold text-[#1E40AF] shrink-0">
+            {askOpen ? (
+              <>
+                Tutup <ChevronUp className="w-4 h-4" />
+              </>
+            ) : (
+              <>
+                Tanya <ChevronDown className="w-4 h-4" />
+              </>
+            )}
+          </span>
+        </button>
+
+        {askOpen && (
+          <div className="p-5 sm:p-6 border-t-[1.5px] border-[#141B29] space-y-4 fade-in">
+            {(askHistory.length > 0 || pendingQuestion) && (
+              <div className="space-y-3" aria-live="polite">
+                {askHistory.map((turn, ti) => {
+                  const pickedItem = turn.suggestedPickId
+                    ? dataset.items.find((it) => it.id === turn.suggestedPickId)
+                    : null;
+                  const isTypingThisTurn =
+                    turn.role === "otti" && typingState?.turnIndex === ti;
+                  const displayText = isTypingThisTurn
+                    ? turn.text.slice(0, typingState.visibleChars)
+                    : turn.text;
+                  return (
+                    <div
+                      key={ti}
+                      className={`flex fade-in ${
+                        turn.role === "user" ? "justify-end" : "justify-start"
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[92%] sm:max-w-[82%] rounded-[14px] border-[1.5px] border-[#141B29] px-3.5 py-2.5 text-[13.5px] leading-[1.55] space-y-1.5 ${
+                          turn.role === "user"
+                            ? "bg-[#1E40AF] text-white font-semibold"
+                            : "bg-[#F6F5F0] text-[#141B29]"
+                        }`}
+                      >
+                        <div>
+                          {displayText}
+                          {isTypingThisTurn && (
+                            <span
+                              className="typing-caret"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                        {pickedItem && !isTypingThisTurn && (
+                          <div className="pt-1 fade-in">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#DDEBE4] text-[#174D3C] border border-[#141B29]">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                              Cocok buat kasus ini: {pickedItem.name}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {pendingQuestion && (
+                  <>
+                    <div className="flex justify-end fade-in">
+                      <div className="max-w-[92%] sm:max-w-[82%] rounded-[14px] border-[1.5px] border-[#141B29] px-3.5 py-2.5 text-[13.5px] leading-[1.55] bg-[#1E40AF] text-white font-semibold">
+                        {pendingQuestion}
+                      </div>
+                    </div>
+                    <div className="flex justify-start fade-in">
+                      <div
+                        className="inline-flex items-center gap-2.5 rounded-[14px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] px-3.5 py-2.5 text-[12.5px] font-bold text-[#4C5667]"
+                        role="status"
+                        aria-label="Otti sedang mengetik jawaban"
+                      >
+                        <span>Otti lagi mikir</span>
+                        <span className="inline-flex items-center gap-1 pt-0.5">
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {askError && (
+              <div className="rounded-[11px] border-[1.5px] border-[#9F3A4C] bg-[#FBF3F4] px-3.5 py-2 text-[13px] font-bold text-[#7D2434]">
+                {askError}
+              </div>
+            )}
+
+            {remainingTurns > 0 ? (
+              <form
+                onSubmit={handleAskFollowUp}
+                className="flex flex-col sm:flex-row gap-2.5"
+              >
+                <input
+                  type="text"
+                  value={askInput}
+                  onChange={(e) => setAskInput(e.target.value)}
+                  placeholder="Misal: Kalau dipakai harian outdoor / buat pemula lebih aman yang mana?"
+                  disabled={isAsking}
+                  className="w-full sm:flex-1 h-[44px] rounded-[12px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] focus:bg-white px-3.5 text-[16px] sm:text-[14px] font-semibold text-[#141B29] placeholder:font-normal placeholder-[#8C96A8] outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+                />
+                <button
+                  type="submit"
+                  disabled={isAsking || askInput.trim().length < 3}
+                  className="btn-pop h-[44px] px-4 text-[13.5px] inline-flex items-center justify-center gap-2 shrink-0"
+                >
+                  {isAsking ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Mikir...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Tanya Otti ({remainingTurns})</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              <div className="text-[12.5px] font-bold text-[#4C5667] bg-[#F6F5F0] border border-[#141B29]/25 rounded-[11px] px-3.5 py-2.5 text-center">
+                Batas 3 pertanyaan lanjutan buat perbandingan ini udah habis — klik &ldquo;+ Baru&rdquo; di atas kalau mau cek barang lain ya!
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* VERIFIED WEB SOURCES / CITATIONS PANEL */}
       <div

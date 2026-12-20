@@ -121,6 +121,13 @@ export async function POST(req: NextRequest) {
         );
       }
       normalizedData.items = resolvedItems.map((r) => r.resolved);
+      const openUrls = resolvedItems
+        .map((r) => (r.isOpenUrl ? r.sourceUrl : undefined))
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 4);
+      if (openUrls.length > 0) {
+        normalizedData.openUrls = openUrls;
+      }
     } else if (data.mode === "paste") {
       if (!data.pastedText || data.pastedText.trim().length < 15) {
         return NextResponse.json(
@@ -141,6 +148,9 @@ export async function POST(req: NextRequest) {
         );
       }
       normalizedData.pastedText = pastedResolved.resolvedText;
+      if (pastedResolved.openUrls.length > 0) {
+        normalizedData.openUrls = pastedResolved.openUrls;
+      }
     } else if (data.mode === "photo") {
       if (!data.images || data.images.length < 1) {
         return NextResponse.json(

@@ -221,6 +221,19 @@ export interface ResolvedItemResult {
   resolved: string;
   wasUrl: boolean;
   unreadable: boolean;
+  sourceUrl?: string;
+  isOpenUrl?: boolean;
+}
+
+export function isOpenReadableUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      !OPAQUE_SHORTLINK_HOSTS.has(host) && !GATED_MARKETPLACE_HOSTS.has(host)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -245,11 +258,14 @@ export async function resolveItemInput(
   // 1. Check if the URL itself already has a readable slug
   const directSlug = extractTitleFromUrlSlug(trimmed);
   if (directSlug) {
+    const open = isOpenReadableUrl(trimmed);
     return {
       original: trimmed,
       resolved: directSlug,
       wasUrl: true,
       unreadable: false,
+      sourceUrl: open ? trimmed : undefined,
+      isOpenUrl: open,
     };
   }
 
@@ -257,22 +273,28 @@ export async function resolveItemInput(
   const finalUrl = await followRedirectsOnly(trimmed);
   const redirectedSlug = extractTitleFromUrlSlug(finalUrl);
   if (redirectedSlug) {
+    const open = isOpenReadableUrl(finalUrl);
     return {
       original: trimmed,
       resolved: redirectedSlug,
       wasUrl: true,
       unreadable: false,
+      sourceUrl: open ? finalUrl : undefined,
+      isOpenUrl: open,
     };
   }
 
   // 3. For open non-gated web pages, check <title> / og:title
   const pageTitle = await fetchOpenPageTitle(finalUrl);
   if (pageTitle) {
+    const open = isOpenReadableUrl(finalUrl);
     return {
       original: trimmed,
       resolved: pageTitle,
       wasUrl: true,
       unreadable: false,
+      sourceUrl: open ? finalUrl : undefined,
+      isOpenUrl: open,
     };
   }
 
@@ -291,11 +313,12 @@ export async function resolveItemInput(
 export async function resolvePastedText(rawText: string): Promise<{
   resolvedText: string;
   unreadableUrls: string[];
+  openUrls: string[];
 }> {
   const urlRegex = /https?:\/\/[^\s)]+/gi;
   const foundUrls = rawText.match(urlRegex) ?? [];
   if (foundUrls.length === 0) {
-    return { resolvedText: rawText, unreadableUrls: [] };
+    return { resolvedText: rawText, unreadableUrls: [], openUrls: [] };
   }
 
   const uniqueUrls = Array.from(new Set(foundUrls)).slice(0, 6);
@@ -303,12 +326,18 @@ export async function resolvePastedText(rawText: string): Promise<{
 
   let resolvedText = rawText;
   const unreadableUrls: string[] = [];
+  const openUrls: string[] = [];
 
   for (const r of results) {
     if (r.unreadable) {
       unreadableUrls.push(r.original);
-    } else if (r.wasUrl && r.resolved !== r.original) {
-      resolvedText = resolvedText.replaceAll(r.original, r.resolved);
+    } else {
+      if (r.wasUrl && r.resolved !== r.original) {
+        resolvedText = resolvedText.replaceAll(r.original, r.resolved);
+      }
+      if (r.isOpenUrl && r.sourceUrl) {
+        openUrls.push(r.sourceUrl);
+      }
     }
   }
 
@@ -319,5 +348,6 @@ export async function resolvePastedText(rawText: string): Promise<{
   return {
     resolvedText,
     unreadableUrls: hasDescriptiveText ? [] : unreadableUrls,
+    openUrls: openUrls.slice(0, 4),
   };
 }

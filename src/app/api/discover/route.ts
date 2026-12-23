@@ -16,6 +16,7 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const ip = getClientIp(req);
+  let quotaConsumed = false;
   let consumedIpKey: string | undefined;
   let activeVipCode: string | null = null;
 
@@ -79,6 +80,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    quotaConsumed = true;
     consumedIpKey = gate.ipCounterKey;
 
     // 3. Run Gemini + Live Google Search Discovery
@@ -102,15 +104,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(response);
   } catch (err) {
     console.error("[CekDulu] /api/discover error:", err);
-    const refundedQuota = consumedIpKey
+    const refund = quotaConsumed
       ? await refundIpQuota(consumedIpKey, ip, activeVipCode)
       : undefined;
     return NextResponse.json(
       {
-        error: refundedQuota
+        error: refund && !refund.charged
           ? "Lagi ada gangguan pas nyariin rekomendasinya (kuota kamu gak terpotong). Coba ulang sebentar lagi ya."
           : "Lagi ada gangguan pas nyariin rekomendasinya. Coba ulang sebentar lagi ya.",
-        ...(refundedQuota ? { quota: refundedQuota } : {}),
+        ...(refund ? { quota: refund.status } : {}),
       },
       { status: 500 }
     );

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   ComparisonDatasetSchema,
   CostBreakdownSchema,
+  ProductItemSchema,
   type ProductItem,
 } from "./schema.ts";
 import {
@@ -14,6 +15,7 @@ import {
   mergeContenderIntoDataset,
   PENDING_AUDIT_TEXT,
   sanitizeCostData,
+  sanitizeProductItem,
   settleAudit,
   UNAUDITED_TEXT,
 } from "./tco.ts";
@@ -380,6 +382,58 @@ describe("tco deterministic math & calibration", () => {
     const extreme = fitScreenshotSize(1080, 20000);
     assert.ok(extreme.width * extreme.height <= 10_100_000);
     assert.ok(extreme.width > 700);
+  });
+
+  describe("sanitizeProductItem", () => {
+    const rtx5090 = {
+      id: "asus-astral-rtx-5090",
+      name: "ASUS ROG Astral RTX 5090",
+      swatch: "#DDEBE4",
+      tagPrice: "Rp 65.000.000",
+      realPrice: "Rp 65.000.000",
+      scores: { balanced: 70, hemat: 20, nyaman: 97, awet: 90 },
+      coords: { x: 5, y: 95 },
+      vibeLine: "Kencang banget, mahal banget",
+      good: ["Performa paling tinggi"],
+      minus: "Harganya jauh di atas",
+      claim: 'Klaim: "Tercepat"',
+      reality: "Memang cepat, tapi boros listrik",
+      rows: { vram: "32GB" },
+    };
+
+    it("keeps a contender whose map position is out of range", () => {
+      assert.equal(ProductItemSchema.safeParse(rtx5090).success, false);
+      const item = ProductItemSchema.parse(sanitizeProductItem(rtx5090, 3, "#DDEBE4"));
+      assert.equal(item.coords.x, 12);
+      // Best quality belongs at the top (small y), not clamped to the bottom
+      assert.equal(item.coords.y, 14);
+      assert.equal(item.claim, rtx5090.claim);
+    });
+
+    it("leaves a valid position alone", () => {
+      const raw = { ...rtx5090, coords: { x: 60, y: 30 } };
+      assert.deepEqual(sanitizeProductItem(raw, 3, "#DDEBE4").coords, { x: 60, y: 30 });
+    });
+
+    it("repairs missing or mistyped fields without inventing an audit", () => {
+      const item = ProductItemSchema.parse(
+        sanitizeProductItem(
+          { name: "Palit", good: [null, ""], longTermIssues: null, variantAssumed: null, rows: { vram: 16, tdp: null } },
+          1,
+          "#F3DCE0"
+        )
+      );
+      assert.equal(item.id, "opsi-2");
+      assert.equal(item.claim, UNAUDITED_TEXT.claim);
+      assert.deepEqual(item.rows, { vram: "16" });
+    });
+
+    it("still rejects an answer without a product name", () => {
+      for (const raw of [null, "maaf", {}, { ...rtx5090, name: " " }]) {
+        const item = sanitizeProductItem(raw, 0, "#DCE7F5");
+        assert.equal(ProductItemSchema.safeParse(item).success, false);
+      }
+    });
   });
 
   it("sanitizes zero/null costData fields cleanly before Zod validation", () => {

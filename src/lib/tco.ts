@@ -499,6 +499,80 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function textOr(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+/**
+ * Repairs one product written by the AI so a small slip, such as a map position
+ * just outside its range, does not throw away the whole answer. `name` stays empty
+ * when missing: callers decide whether a nameless product is acceptable.
+ */
+export function sanitizeProductItem(
+  raw: unknown,
+  index: number,
+  swatch: string
+): ProductItem {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawScores = (obj.scores ?? {}) as Record<string, unknown>;
+  const rawCoords = (obj.coords ?? {}) as Record<string, unknown>;
+  const score = (key: string) => clampInt(finiteOr(rawScores[key], 78), 0, 100);
+  const nyaman = score("nyaman");
+
+  // On the map a small y means better quality. A y outside the range usually means
+  // the AI read the axis backwards, so clamping would put the best product last.
+  const rawY = finiteOr(rawCoords.y, 45);
+  const y = rawY >= 14 && rawY <= 86 ? rawY : 100 - nyaman;
+
+  const good = (Array.isArray(obj.good) ? obj.good : [])
+    .map((point) => textOr(point, ""))
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const rows: Record<string, string> = {};
+  if (obj.rows && typeof obj.rows === "object" && !Array.isArray(obj.rows)) {
+    for (const [key, value] of Object.entries(obj.rows)) {
+      if (typeof value === "string") rows[key] = value;
+      else if (typeof value === "number") rows[key] = String(value);
+    }
+  }
+
+  const tagPrice = textOr(obj.tagPrice, "Cek harga");
+  return {
+    id: textOr(obj.id, `opsi-${index + 1}`),
+    name: textOr(obj.name, ""),
+    variantAssumed: textOr(obj.variantAssumed, "") || undefined,
+    swatch,
+    tagPrice,
+    realPrice: textOr(obj.realPrice, tagPrice),
+    costData: sanitizeCostData(obj.costData),
+    scores: {
+      balanced: score("balanced"),
+      hemat: score("hemat"),
+      nyaman,
+      awet: score("awet"),
+    },
+    coords: {
+      x: clampInt(finiteOr(rawCoords.x, 50), 12, 90),
+      y: clampInt(y, 14, 86),
+    },
+    vibeLine: textOr(obj.vibeLine, UNAUDITED_TEXT.vibeLine),
+    good: good.length > 0 ? good : ["Data spek awal sudah dikumpulkan"],
+    minus: textOr(obj.minus, "Cek detail kompromi di tabel."),
+    longTermIssues: textOr(obj.longTermIssues, "") || undefined,
+    claim: textOr(obj.claim, UNAUDITED_TEXT.claim),
+    reality: textOr(obj.reality, UNAUDITED_TEXT.reality),
+    rows,
+  };
+}
+
 /**
  * Pure sanitizer for LLM-emitted `costData` before Zod validation:
  * strips `null`, non-finite numbers, negative amounts, and `<= 0` values on

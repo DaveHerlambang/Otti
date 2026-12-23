@@ -12,7 +12,7 @@ import {
   mergeAuditIntoDataset,
   mergeContenderIntoDataset,
   PENDING_AUDIT_TEXT,
-  sanitizeCostData,
+  sanitizeProductItem,
   settleAudit,
   type AuditPassPayload,
   type RawGroundingSupport,
@@ -738,47 +738,27 @@ export async function generateComparisonTwoPassWithGemini(
     totalTokens: pass1Tokens,
   } = extractGroundingEvidence(res1);
 
-  const clampCoord = (val: unknown, fallback: number, min: number, max: number) =>
-    typeof val === "number" && Number.isFinite(val)
-      ? Math.max(min, Math.min(max, Math.round(val)))
-      : fallback;
-
   const pass1Draft = ComparisonDatasetSchema.parse({
     tag: rawFacts.tag?.trim() || "Perbandingan",
     category: rawFacts.category,
     headline: PENDING_AUDIT_TEXT.headline,
     variantWarning: rawFacts.variantWarning ?? null,
     rowLabels: rawFacts.rowLabels,
-    items: (rawFacts.items ?? []).map((it, idx) => ({
-      id: it.id?.trim() || `opsi-${idx + 1}`,
-      name: it.name?.trim() || `Opsi ${idx + 1}`,
-      variantAssumed: it.variantAssumed,
-      swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
-      tagPrice: it.tagPrice?.trim() || "Cek harga",
-      realPrice: it.realPrice?.trim() || it.tagPrice?.trim() || "Cek harga",
-      costData: sanitizeCostData(it.costData),
-      scores: {
-        balanced: clampCoord(it.scores?.balanced, 78, 0, 100),
-        hemat: clampCoord(it.scores?.hemat, 78, 0, 100),
-        nyaman: clampCoord(it.scores?.nyaman, 78, 0, 100),
-        awet: clampCoord(it.scores?.awet, 78, 0, 100),
-      },
-      coords: {
-        x: clampCoord(it.coords?.x, 50, 12, 90),
-        y: clampCoord(it.coords?.y, 45, 14, 86),
-      },
-      // Pass 1 only gathers facts, so any claim it writes anyway is not an audit
-      vibeLine: PENDING_AUDIT_TEXT.vibeLine,
-      good:
-        Array.isArray(it.good) && it.good.length > 0
-          ? it.good.slice(0, 4)
-          : ["Data spek awal sudah dikumpulkan"],
-      minus: it.minus?.trim() || "Cek detail kompromi di tabel.",
-      longTermIssues: it.longTermIssues,
-      claim: PENDING_AUDIT_TEXT.claim,
-      reality: PENDING_AUDIT_TEXT.reality,
-      rows: it.rows ?? {},
-    })),
+    items: (rawFacts.items ?? []).map((raw, idx) => {
+      const item = sanitizeProductItem(
+        raw,
+        idx,
+        SWATCH_PALETTE[idx % SWATCH_PALETTE.length]
+      );
+      return {
+        ...item,
+        name: item.name || `Opsi ${idx + 1}`,
+        // Pass 1 only gathers facts, so any claim it writes anyway is not an audit
+        vibeLine: PENDING_AUDIT_TEXT.vibeLine,
+        claim: PENDING_AUDIT_TEXT.claim,
+        reality: PENDING_AUDIT_TEXT.reality,
+      };
+    }),
     sources,
     searchQueries,
   });
@@ -960,7 +940,11 @@ Tulis dulu 1 kalimat ringkasan fakta (sebut NAMA PRODUK, varian, harga pasaran I
   "reality": "Realita pemakaian sehari-hari",
   "rows": { "<setiap key dari rowLabels>": "Isi singkat" }
 }
-Hapus field di dalam costData yang tidak relevan/bernilai 0 (jangan kirim netQty: 0).`;
+Hapus field di dalam costData yang tidak relevan/bernilai 0 (jangan kirim netQty: 0).
+
+CATATAN KOORDINAT PETA (coords):
+- x (16 sampai 88): makin ke kanan = makin ramah dompet / murah. Produk yang jauh lebih mahal dari kandidat lain cukup x: 16, jangan lebih kecil.
+- y (18 sampai 82): makin ke atas (angka KECIL) = makin bagus kualitas & nyamannya dipakai. Produk paling premium cukup y: 18.`;
 
 export async function generateSingleContenderWithGemini(params: {
   dataset: ComparisonDataset;
@@ -1022,6 +1006,7 @@ export async function generateSingleContenderWithGemini(params: {
     tagPrice: it.tagPrice,
     realPrice: it.realPrice,
     scores: it.scores,
+    coords: it.coords,
   }));
 
   const prompt = [
@@ -1056,12 +1041,13 @@ export async function generateSingleContenderWithGemini(params: {
     AI_LIMITS.research
   );
 
-  const parsed = extractJsonObject(response.text) as Record<string, unknown>;
-  if (parsed && typeof parsed === "object") {
-    parsed.costData = sanitizeCostData(parsed.costData);
-  }
-
-  const validatedItem = ProductItemSchema.parse(parsed);
+  const validatedItem = ProductItemSchema.parse(
+    sanitizeProductItem(
+      extractJsonObject(response.text),
+      dataset.items.length,
+      nextSwatch
+    )
+  );
   const {
     sources,
     searchQueries,
@@ -1424,14 +1410,15 @@ export async function generateDiscoveryWithGemini(
 
   const parsed = extractJsonObject(response.text) as Record<string, unknown>;
   if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) {
-    parsed.items = parsed.items.map((rawItem) => {
-      if (!rawItem || typeof rawItem !== "object") return rawItem;
-      const itemObj = rawItem as Record<string, unknown>;
-      return {
-        ...itemObj,
-        costData: sanitizeCostData(itemObj.costData),
-      };
-    });
+    parsed.items = parsed.items
+      .slice(0, 4)
+      .map((raw, idx) =>
+        sanitizeProductItem(
+          raw,
+          idx,
+          SWATCH_PALETTE[idx % SWATCH_PALETTE.length]
+        )
+      );
   }
   const validated = ComparisonDatasetSchema.parse(parsed);
   const {
@@ -1442,11 +1429,10 @@ export async function generateDiscoveryWithGemini(
     totalTokens,
   } = extractGroundingEvidence(response);
 
-  const swatchItems = validated.items.map((item, idx) => ({
-    ...item,
-    swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
-  }));
-  const costCalibrated = calibrateCostMetrics(swatchItems, validated.category);
+  const costCalibrated = calibrateCostMetrics(
+    validated.items,
+    validated.category
+  );
   const normalizedItems = mapGroundingSupportsToItems(
     costCalibrated,
     sources,

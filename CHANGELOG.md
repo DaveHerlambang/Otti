@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-23
+
+### Security
+- Removed VIP code hint from public `/api/quota` error message and replaced example VIP codes in `.env.example` with a placeholder.
+
+### Fixed
+- Hashed entire screenshot `base64` payloads via `hashImageBase64()` (`src/lib/image-hash.ts`) instead of only the first 2,000 characters, preventing cross-image cache collisions.
+- Added pure `sanitizeCostData()` (`src/lib/tco.ts`) across Pass 1, incremental contender, and discovery flows so `0` or `null` on optional positive fields no longer fails Zod validation.
+- Added per-IP quota refund (`refundIpQuota()` in `src/lib/storage.ts`) when Pass 1 or `/api/discover` fails before delivering results (leaving global cost caps intact and syncing refunded quota via SSE `error` events).
+- Fixed remaining mojibake characters across `src/lib/gemini.ts`.
+- Added browser-side canvas screenshot compression (max 1600px JPEG, 3.8 MB payload guard) and HTTP `413` handling in `CekDuluApp.tsx`.
+
+### Removed
+- Removed unused legacy `POST /api/compare` route (`src/app/api/compare/route.ts`), `generateComparisonWithGemini()`, and `SYSTEM_INSTRUCTION` in favor of the unified `/api/compare/stream` pipeline.
+
 ## [1.1.1] - 2026-12-20
 
 ### Fixed

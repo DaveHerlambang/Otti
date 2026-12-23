@@ -20,6 +20,10 @@ const DAILY_RECOMMEND_GLOBAL_LIMIT = Math.max(
   1,
   Number(process.env.DAILY_RECOMMEND_GLOBAL_LIMIT ?? "120")
 );
+// Per IP per day. Bounds how much of the global quota one visitor can burn through
+// deliberately failing requests.
+const DAILY_REFUND_IP_LIMIT = 2;
+const DAILY_VIP_FAILED_ATTEMPT_LIMIT = 10;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 // ============================================================
@@ -126,7 +130,7 @@ function hashValue(input: string): string {
   return crypto.createHash("sha256").update(input).digest("hex").slice(0, 24);
 }
 
-export function isValidVipCode(code?: string | null): boolean {
+function isValidVipCode(code?: string | null): boolean {
   if (!code) return false;
   const normalized = code.trim().toUpperCase();
   if (!normalized) return false;
@@ -246,41 +250,68 @@ async function incrementCounter(docId: string): Promise<number> {
   return next;
 }
 
-async function decrementCounter(docId: string): Promise<number> {
+/**
+ * Gives back 1 slot on `ipCounterKey`, at most DAILY_REFUND_IP_LIMIT times per key.
+ * Both counters change together so parallel failures cannot exceed the cap.
+ */
+async function refundCounter(ipCounterKey: string): Promise<boolean> {
+  const refundKey = `refund_${ipCounterKey}`;
   const db = getFirestore();
   if (db) {
     try {
-      const ref = db.collection("rate_limits").doc(docId);
-      const next = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const current = snap.exists ? Number(snap.data()?.count ?? 0) : 0;
-        const clamped = Math.max(0, current - 1);
-        tx.set(
-          ref,
-          {
-            count: clamped,
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
-        return clamped;
+      const limits = db.collection("rate_limits");
+      const ipRef = limits.doc(ipCounterKey);
+      const refundRef = limits.doc(refundKey);
+      return await db.runTransaction(async (tx) => {
+        const [ipSnap, refundSnap] = await tx.getAll(ipRef, refundRef);
+        const used = Number(ipSnap.data()?.count ?? 0);
+        const refunded = Number(refundSnap.data()?.count ?? 0);
+        if (used <= 0 || refunded >= DAILY_REFUND_IP_LIMIT) return false;
+
+        const updatedAt = new Date().toISOString();
+        tx.set(ipRef, { count: used - 1, updatedAt }, { merge: true });
+        tx.set(refundRef, { count: refunded + 1, updatedAt }, { merge: true });
+        return true;
       });
-      return next;
     } catch (err) {
-      console.warn("[Otti] Firestore counter decrement error:", err);
+      console.warn("[Otti] Firestore quota refund error:", err);
+      return false;
     }
   }
 
-  const next = Math.max(0, (memoryCounters.get(docId) ?? 0) - 1);
-  memoryCounters.set(docId, next);
-  return next;
+  const used = memoryCounters.get(ipCounterKey) ?? 0;
+  const refunded = memoryCounters.get(refundKey) ?? 0;
+  if (used <= 0 || refunded >= DAILY_REFUND_IP_LIMIT) return false;
+  memoryCounters.set(ipCounterKey, used - 1);
+  memoryCounters.set(refundKey, refunded + 1);
+  return true;
+}
+
+/**
+ * Checks a VIP code while limiting guesses: after too many wrong codes in a day the
+ * IP is locked, and even a correct code is refused so the lock reveals nothing.
+ */
+export async function checkVipCode(
+  ip: string,
+  code?: string | null
+): Promise<"valid" | "invalid" | "locked"> {
+  if (!code?.trim()) return "invalid";
+
+  const failKey = `vip_fail_${getTodayKey()}_${hashValue(ip || "unknown")}`;
+  if ((await getCounter(failKey)) >= DAILY_VIP_FAILED_ATTEMPT_LIMIT) {
+    return "locked";
+  }
+  if (isValidVipCode(code)) return "valid";
+
+  await incrementCounter(failKey);
+  return "invalid";
 }
 
 export async function getQuotaStatus(
   ip: string,
   vipCode?: string | null
 ): Promise<QuotaStatus> {
-  const isVip = isValidVipCode(vipCode);
+  const isVip = (await checkVipCode(ip, vipCode)) === "valid";
   const day = getTodayKey();
   const ipKey = `ip_${day}_${hashValue(ip || "unknown")}`;
   const globalKey = `global_${day}`;
@@ -348,18 +379,16 @@ export async function checkAndConsumeQuota(
 /**
  * Refunds 1 per-IP compare quota slot when AI generation fails before returning
  * usable results. Leaves the global daily counter untouched to preserve cost guardrails.
- * Never decrements for VIP users or below zero, and uses the exact WIB-dated key
- * captured at consumption time.
+ * `ipCounterKey` is the exact WIB-dated key captured at consumption time, and is
+ * absent for VIP users because they are never charged.
  */
 export async function refundIpQuota(
   ipCounterKey: string | undefined,
   ip: string,
   vipCode?: string | null
-): Promise<QuotaStatus> {
-  if (ipCounterKey && !isValidVipCode(vipCode)) {
-    await decrementCounter(ipCounterKey);
-  }
-  return getQuotaStatus(ip, vipCode);
+): Promise<{ charged: boolean; status: QuotaStatus }> {
+  const charged = ipCounterKey ? !(await refundCounter(ipCounterKey)) : false;
+  return { charged, status: await getQuotaStatus(ip, vipCode) };
 }
 
 export async function checkAndConsumeRecommendQuota(
@@ -369,7 +398,7 @@ export async function checkAndConsumeRecommendQuota(
   allowed: boolean;
   reason?: "ip_limit" | "global_limit";
 }> {
-  if (isValidVipCode(vipCode)) {
+  if ((await checkVipCode(ip, vipCode)) === "valid") {
     return { allowed: true };
   }
 
@@ -400,7 +429,7 @@ export async function checkAndConsumeShareQuota(
   allowed: boolean;
   reason?: "ip_limit" | "global_limit";
 }> {
-  if (isValidVipCode(vipCode)) {
+  if ((await checkVipCode(ip, vipCode)) === "valid") {
     return { allowed: true };
   }
 

@@ -15,6 +15,7 @@ import {
   sanitizeCostData,
 } from "./tco.ts";
 import { hashImageBase64 } from "./image-hash.ts";
+import { fitScreenshotSize } from "./screenshot-size.ts";
 import { isOpenReadableUrl } from "./link-resolver.ts";
 import { PRESET_CARDS } from "./presets.ts";
 import { getAdaptiveSwatch } from "./swatch.ts";
@@ -303,6 +304,19 @@ describe("tco deterministic math & calibration", () => {
 
     assert.notEqual(hashImageBase64(imgA), hashImageBase64(imgB));
     assert.equal(hashImageBase64(imgA), hashImageBase64(sharedHeader + "PRODUCT_A_PRICE_100K"));
+  });
+
+  it("keeps long screenshots readable while bounding canvas size", () => {
+    // Native phone-width captures are untouched, including long scrolling ones
+    assert.deepEqual(fitScreenshotSize(1080, 2400), { width: 1080, height: 2400, scaled: false });
+    assert.deepEqual(fitScreenshotSize(1080, 8000), { width: 1080, height: 8000, scaled: false });
+    // Camera photos shrink by the shorter side, in either orientation
+    assert.deepEqual(fitScreenshotSize(3000, 4000), { width: 1080, height: 1440, scaled: true });
+    assert.deepEqual(fitScreenshotSize(4000, 3000), { width: 1440, height: 1080, scaled: true });
+    // Extreme captures are bounded by area
+    const extreme = fitScreenshotSize(1080, 20000);
+    assert.ok(extreme.width * extreme.height <= 10_100_000);
+    assert.ok(extreme.width > 700);
   });
 
   it("sanitizes zero/null costData fields cleanly before Zod validation", () => {

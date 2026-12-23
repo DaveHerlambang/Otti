@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ArrowLeftRight,
@@ -24,6 +24,7 @@ import {
 import { ThemeToggle } from "./ThemeToggle";
 import { VipModal } from "./VipModal";
 import { PRESET_CARDS, PRESET_DATASETS, type PresetKey } from "@/lib/presets";
+import { fitScreenshotSize } from "@/lib/screenshot-size";
 import { getAdaptiveSwatch } from "@/lib/swatch";
 import { APP_VERSION } from "@/lib/version";
 import type {
@@ -83,9 +84,9 @@ const DEFAULT_QUOTA: QuotaStatus = {
   storageBackend: "memory",
 };
 
-const MAX_IMAGE_DIM = 1600;
-const JPEG_QUALITY = 0.82;
+const JPEG_QUALITIES = [0.82, 0.7, 0.55];
 const MAX_TOTAL_BASE64_BYTES = 3_800_000; // safely below Vercel's 4.5 MB body cap
+const TARGET_IMAGE_BASE64_BYTES = MAX_TOTAL_BASE64_BYTES / 4;
 
 function readRawFileAsBase64(file: File): Promise<UploadedImage> {
   return new Promise((resolve, reject) => {
@@ -124,9 +125,7 @@ async function compressImageToBase64(file: File): Promise<UploadedImage> {
       return readRawFileAsBase64(file);
     }
 
-    const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(srcW, srcH));
-    const dstW = Math.max(1, Math.round(srcW * scale));
-    const dstH = Math.max(1, Math.round(srcH * scale));
+    const { width: dstW, height: dstH, scaled } = fitScreenshotSize(srcW, srcH);
 
     const canvas = document.createElement("canvas");
     canvas.width = dstW;
@@ -141,14 +140,20 @@ async function compressImageToBase64(file: File): Promise<UploadedImage> {
     ctx.fillRect(0, 0, dstW, dstH);
     ctx.drawImage(img, 0, 0, dstW, dstH);
 
-    const dataUrl = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
-    const compressedBase64 = dataUrl.includes(",")
-      ? dataUrl.split(",")[1]
-      : dataUrl;
+    let compressedBase64 = "";
+    for (const quality of JPEG_QUALITIES) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      // Browsers return "data:," when the canvas cannot be encoded
+      if (!dataUrl.startsWith("data:image/jpeg")) {
+        return readRawFileAsBase64(file);
+      }
+      compressedBase64 = dataUrl.split(",")[1];
+      if (compressedBase64.length <= TARGET_IMAGE_BASE64_BYTES) break;
+    }
 
     // Only adopt compressed JPEG if it actually saves space or image was resized
     const rawFallback = await readRawFileAsBase64(file);
-    if (compressedBase64.length < rawFallback.base64.length || scale < 1) {
+    if (compressedBase64.length < rawFallback.base64.length || scaled) {
       return {
         name: file.name,
         mimeType: "image/jpeg",
@@ -171,6 +176,9 @@ export function CekDuluApp() {
   const [activePreset, setActivePreset] = useState<PresetKey | null>(null);
   const [pastedText, setPastedText] = useState("");
   const [uploadedImages, setUploadedImages] = useState<UploadedImage[]>([]);
+  // Latest list for handlers that resume after `await`, when state may be stale
+  const uploadedImagesRef = useRef<UploadedImage[]>([]);
+  const [encodingCount, setEncodingCount] = useState(0);
   const [discoverQuery, setDiscoverQuery] = useState("");
   const [customPriority, setCustomPriority] = useState("");
   const [maxBudget, setMaxBudget] = useState("");
@@ -215,6 +223,9 @@ export function CekDuluApp() {
       .then((json: { quota?: QuotaStatus }) => {
         if (savedVip && json.quota?.isVip) {
           setVipCode(savedVip);
+        } else if (savedVip && json.quota) {
+          // Every reload with a dead code would count as a failed attempt
+          window.sessionStorage.removeItem("cekdulu_vip");
         }
         if (json.quota) setQuota(json.quota);
       })
@@ -248,15 +259,24 @@ export function CekDuluApp() {
     setErrorMsg(null);
   }
 
+  function updateUploadedImages(next: UploadedImage[]) {
+    uploadedImagesRef.current = next;
+    setUploadedImages(next);
+  }
+
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.target;
     const remaining = Math.max(0, 4 - uploadedImages.length);
     const files = Array.from(input.files ?? []).slice(0, remaining);
     input.value = "";
     if (!files.length) return;
+    setEncodingCount((n) => n + 1);
     try {
       const encoded = await Promise.all(files.map(compressImageToBase64));
-      const candidateList = [...uploadedImages, ...encoded].slice(0, 4);
+      const candidateList = [...uploadedImagesRef.current, ...encoded].slice(
+        0,
+        4
+      );
       const totalChars = candidateList.reduce(
         (sum, img) => sum + img.base64.length,
         0
@@ -267,11 +287,13 @@ export function CekDuluApp() {
         );
         return;
       }
-      setUploadedImages(candidateList);
+      updateUploadedImages(candidateList);
       setActivePreset(null);
       setErrorMsg(null);
     } catch {
       setErrorMsg("Gagal baca file gambar, coba pilih screenshot PNG/JPG lain ya.");
+    } finally {
+      setEncodingCount((n) => n - 1);
     }
   }
 
@@ -1056,8 +1078,10 @@ export function CekDuluApp() {
                                 type="button"
                                 aria-label={`Hapus screenshot ${img.name}`}
                                 onClick={() =>
-                                  setUploadedImages((prev) =>
-                                    prev.filter((_, idx) => idx !== i)
+                                  updateUploadedImages(
+                                    uploadedImagesRef.current.filter(
+                                      (_, idx) => idx !== i
+                                    )
                                   )
                                 }
                                 className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-white hover:bg-[#F3DCE0] text-[#141B29] hover:text-[#7D2434] border-[1.5px] border-[#141B29] cursor-pointer flex items-center justify-center transition-colors"
@@ -1182,6 +1206,7 @@ export function CekDuluApp() {
                 <button
                   type="button"
                   onClick={handleCompare}
+                  disabled={inputMode === "photo" && encodingCount > 0}
                   className="btn-pop w-full sm:w-auto h-[48px] px-7 text-[15px] inline-flex items-center justify-center gap-2 shrink-0"
                 >
                   <span>Cek bareng Otti</span>

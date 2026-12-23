@@ -330,14 +330,15 @@ export async function POST(req: NextRequest) {
         } satisfies CompareResponse);
       } catch (err) {
         console.error("[CekDulu] /api/compare/stream Pass 1 error:", err);
-        const nextQuota = factsDelivered
-          ? gate.status
+        const refund = factsDelivered
+          ? { charged: true, status: gate.status }
           : await refundIpQuota(gate.ipCounterKey, ip, vipCode);
         send("error", {
           status: 500,
-          error:
-            "Lagi ada gangguan pas baca produknya (kuota kamu gak terpotong). Coba ulang sebentar lagi atau pastiin minimal ada 2 produk ya.",
-          quota: nextQuota,
+          error: `Lagi ada gangguan pas baca produknya${
+            refund.charged ? "" : " (kuota kamu gak terpotong)"
+          }. Coba ulang sebentar lagi atau pastiin minimal ada 2 produk ya.`,
+          quota: refund.status,
         });
       }
     });

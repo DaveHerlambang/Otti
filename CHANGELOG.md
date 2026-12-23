@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-23
+
+### Security
+- Capped per-IP quota refunds at 2 per day (`refundIpQuota()` in `src/lib/storage.ts`) so one visitor can no longer drain the global daily quota with requests that fail on purpose.
+- Locked VIP code checks for an IP after 10 wrong codes in a day (`checkVipCode()`), and left `VIP_CODES` empty in `.env.example` so the placeholder is not a working code.
+
+### Changed
+- Error messages only say the quota was not used when it was actually refunded.
+- "Cek bareng Otti" is disabled in photo mode while screenshots are still being compressed.
+
+### Fixed
+- Long scrolling screenshots stay readable: images are now sized by shorter side and total area (`src/lib/screenshot-size.ts`) instead of longest side, with stepped JPEG quality to stay within the payload limit.
+- Screenshots added or deleted while others are being compressed are no longer lost or restored.
+- A saved VIP code that is no longer valid is removed from the browser session.
+
 ## [1.1.2] - 2026-12-23
 
 ### Security

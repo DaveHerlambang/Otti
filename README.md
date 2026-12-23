@@ -60,7 +60,6 @@ src/
 ├── app/
 │   ├── api/
 │   │   ├── compare/
-│   │   │   ├── route.ts         # Non-streaming JSON compare endpoint
 │   │   │   ├── stream/route.ts  # Two-Pass SSE streaming compare endpoint
 │   │   │   ├── add/route.ts     # Incremental contender addition (up to 4 items)
 │   │   │   └── ask/route.ts     # Bounded 3-turn follow-up Q&A

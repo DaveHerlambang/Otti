@@ -489,6 +489,60 @@ function clampInt(value: number, min: number, max: number): number {
 }
 
 /**
+ * Pure sanitizer for LLM-emitted `costData` before Zod validation:
+ * strips `null`, non-finite numbers, negative amounts, and `<= 0` values on
+ * strictly positive fields (`netQty`, `usageMonths`) while keeping valid fields intact.
+ */
+export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: CostBreakdown = {};
+
+  const assignNonNeg = (
+    key: "tagPriceIdr" | "refillPriceIdr" | "monthlyExtraIdr" | "effectiveCostIdr"
+  ) => {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+      out[key] = val;
+    }
+  };
+
+  const assignPositive = (key: "netQty" | "usageMonths") => {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+      out[key] = val;
+    }
+  };
+
+  assignNonNeg("tagPriceIdr");
+  assignPositive("netQty");
+  assignNonNeg("refillPriceIdr");
+  assignNonNeg("monthlyExtraIdr");
+  assignPositive("usageMonths");
+  assignNonNeg("effectiveCostIdr");
+
+  if (typeof obj.unit === "string") {
+    const trimmed = obj.unit.trim().slice(0, 24);
+    if (trimmed.length > 0) out.unit = trimmed;
+  }
+
+  if (typeof obj.computedUnitLabel === "string") {
+    const trimmed = obj.computedUnitLabel.trim();
+    if (trimmed.length > 0) out.computedUnitLabel = trimmed;
+  }
+
+  if (
+    obj.costBasis === "unit" ||
+    obj.costBasis === "monthly" ||
+    obj.costBasis === "total"
+  ) {
+    out.costBasis = obj.costBasis;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
  * Merges Pass 2 (Cynical Auditor) output onto a calibrated Pass 1 dataset while
  * keeping deterministic TCO math (`scores.hemat`, `coords.x`, `costData`),
  * verified `citation` badges, and `sources` strictly intact.

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ComparisonDatasetSchema, type ProductItem } from "./schema.ts";
+import {
+  ComparisonDatasetSchema,
+  CostBreakdownSchema,
+  type ProductItem,
+} from "./schema.ts";
 import {
   calibrateCostMetrics,
   computeItemCostBreakdown,
@@ -8,7 +12,9 @@ import {
   mapGroundingSupportsToItems,
   mergeAuditIntoDataset,
   mergeContenderIntoDataset,
+  sanitizeCostData,
 } from "./tco.ts";
+import { hashImageBase64 } from "./image-hash.ts";
 import { isOpenReadableUrl } from "./link-resolver.ts";
 import { PRESET_CARDS } from "./presets.ts";
 import { getAdaptiveSwatch } from "./swatch.ts";
@@ -288,5 +294,41 @@ describe("tco deterministic math & calibration", () => {
       assert.ok(getAdaptiveSwatch(hex).startsWith("var(--"));
     }
     assert.equal(getAdaptiveSwatch("#ABCDEF"), "light-dark(#ABCDEF, #22262B)");
+  });
+
+  it("hashes full base64 image payloads without colliding on shared 2000-char headers", () => {
+    const sharedHeader = "A".repeat(2500);
+    const imgA = sharedHeader + "PRODUCT_A_PRICE_100K";
+    const imgB = sharedHeader + "PRODUCT_B_PRICE_250K";
+
+    assert.notEqual(hashImageBase64(imgA), hashImageBase64(imgB));
+    assert.equal(hashImageBase64(imgA), hashImageBase64(sharedHeader + "PRODUCT_A_PRICE_100K"));
+  });
+
+  it("sanitizes zero/null costData fields cleanly before Zod validation", () => {
+    const samples: Array<Record<string, unknown>> = [
+      { tagPriceIdr: 9800000, netQty: 0 },
+      { tagPriceIdr: 9800000, usageMonths: 0 },
+      { tagPriceIdr: 9800000, netQty: null, unit: null },
+      { tagPriceIdr: 9800000, refillPriceIdr: 0 },
+    ];
+
+    for (const raw of samples) {
+      const cleaned = sanitizeCostData(raw);
+      const parsed = CostBreakdownSchema.safeParse(cleaned);
+      assert.equal(parsed.success, true, `Expected sanitized ${JSON.stringify(raw)} to pass schema`);
+      assert.equal(cleaned?.tagPriceIdr, 9800000);
+    }
+
+    // Valid complete costData remains untouched
+    const valid = {
+      tagPriceIdr: 139000,
+      netQty: 30,
+      unit: "g",
+      refillPriceIdr: 0,
+      monthlyExtraIdr: 0,
+      usageMonths: 2,
+    };
+    assert.deepEqual(sanitizeCostData(valid), valid);
   });
 });

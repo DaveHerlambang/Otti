@@ -7,6 +7,7 @@ import {
   checkAndConsumeQuota,
   getCachedComparison,
   getQuotaStatus,
+  refundIpQuota,
   setCachedComparison,
 } from "@/lib/storage";
 
@@ -15,6 +16,8 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const ip = getClientIp(req);
+  let consumedIpKey: string | undefined;
+  let activeVipCode: string | null = null;
 
   try {
     const rawBody = await req.json();
@@ -33,6 +36,7 @@ export async function POST(req: NextRequest) {
 
     const data = parsed.data;
     const vipCode = req.headers.get("x-vip-code") ?? data.vipCode ?? null;
+    activeVipCode = vipCode;
 
     // 1. Check 7-day Cache BEFORE consuming quota!
     const cacheKey = buildCacheKey({
@@ -75,6 +79,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    consumedIpKey = gate.ipCounterKey;
+
     // 3. Run Gemini + Live Google Search Discovery
     const generated = await generateDiscoveryWithGemini(data);
 
@@ -96,10 +102,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(response);
   } catch (err) {
     console.error("[CekDulu] /api/discover error:", err);
+    const refundedQuota = consumedIpKey
+      ? await refundIpQuota(consumedIpKey, ip, activeVipCode)
+      : undefined;
     return NextResponse.json(
       {
-        error:
-          "Lagi ada gangguan pas nyariin rekomendasinya. Coba ulang sebentar lagi ya.",
+        error: refundedQuota
+          ? "Lagi ada gangguan pas nyariin rekomendasinya (kuota kamu gak terpotong). Coba ulang sebentar lagi ya."
+          : "Lagi ada gangguan pas nyariin rekomendasinya. Coba ulang sebentar lagi ya.",
+        ...(refundedQuota ? { quota: refundedQuota } : {}),
       },
       { status: 500 }
     );

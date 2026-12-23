@@ -1,11 +1,19 @@
-import { GoogleGenAI, type GenerateContentResponse } from "@google/genai";
+import {
+  GoogleGenAI,
+  ThinkingLevel,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
+} from "@google/genai";
+import { callAi, type AiCallLimits } from "./ai-call";
 import { getVercelWifAuthClient } from "./gcp-auth";
 import {
   calibrateCostMetrics,
   mapGroundingSupportsToItems,
   mergeAuditIntoDataset,
   mergeContenderIntoDataset,
+  PENDING_AUDIT_TEXT,
   sanitizeCostData,
+  settleAudit,
   type AuditPassPayload,
   type RawGroundingSupport,
 } from "./tco";
@@ -22,6 +30,30 @@ import {
   type PersonalRecommendation,
   type ProductItem,
 } from "./schema";
+
+// Every stage must fit in the routes' `maxDuration` of 120s, retry included.
+// Compare runs research + audit in one request.
+const AI_LIMITS = {
+  research: { timeoutMs: 45_000, totalMs: 65_000 },
+  audit: { timeoutMs: 30_000, totalMs: 45_000 },
+  discover: { timeoutMs: 60_000, totalMs: 90_000 },
+  light: { timeoutMs: 30_000, totalMs: 45_000 },
+} satisfies Record<string, AiCallLimits>;
+
+function generateText(
+  ai: GoogleGenAI,
+  params: GenerateContentParameters,
+  limits: AiCallLimits
+): Promise<GenerateContentResponse & { text: string }> {
+  return callAi(
+    (abortSignal) =>
+      ai.models.generateContent({
+        ...params,
+        config: { ...params.config, abortSignal },
+      }),
+    limits
+  );
+}
 
 const SWATCH_PALETTE = ["#DCE7F5", "#F3DCE0", "#F3E4B8", "#DDEBE4"];
 
@@ -590,9 +622,9 @@ export interface TwoPassCompareCallbacks {
 
 /**
  * Phase 3 Two-Pass Agentic Compare:
- * - Pass 1 (Fact Researcher): grounded Google Search (+ optional urlContext) with thinkingBudget 0
+ * - Pass 1 (Fact Researcher): grounded Google Search (+ optional urlContext) with minimal thinking
  *   for fast Time-To-First-Cards (~6-8s) + deterministic TCO math & citation mapping.
- * - Pass 2 (Cynical Auditor): 0 extra search queries, JSON mode + light thinkingBudget (512)
+ * - Pass 2 (Cynical Auditor): 0 extra search queries, JSON mode + low thinking
  *   to audit marketing overclaims, refine quality scores, decide selective Wildcard, and write verdict.
  */
 export async function generateComparisonTwoPassWithGemini(
@@ -673,26 +705,24 @@ export async function generateComparisonTwoPassWithGemini(
 
   // --- PASS 1: FACT RESEARCHER ---
   const tPass1 = Date.now();
-  const res1 = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts }],
-    config: {
-      systemInstruction: PASS1_RESEARCHER_INSTRUCTION,
-      temperature: 0.3,
-      thinkingConfig: { thinkingBudget: 0 },
-      ...(tools.length > 0
-        ? { tools }
-        : { responseMimeType: "application/json" }),
+  const res1 = await generateText(
+    ai,
+    {
+      model,
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction: PASS1_RESEARCHER_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        ...(tools.length > 0
+          ? { tools }
+          : { responseMimeType: "application/json" }),
+      },
     },
-  });
+    AI_LIMITS.research
+  );
   const pass1Ms = Date.now() - tPass1;
 
-  const rawText1 = res1.text;
-  if (!rawText1) {
-    throw new Error("Empty Pass 1 response from Gemini API");
-  }
-
-  const rawFacts = extractJsonObject(rawText1) as {
+  const rawFacts = extractJsonObject(res1.text) as {
     tag?: string;
     category?: ComparisonDataset["category"];
     variantWarning?: string | null;
@@ -716,7 +746,7 @@ export async function generateComparisonTwoPassWithGemini(
   const pass1Draft = ComparisonDatasetSchema.parse({
     tag: rawFacts.tag?.trim() || "Perbandingan",
     category: rawFacts.category,
-    headline: "Otti lagi bedah klaim iklan & cari jebakannya...",
+    headline: PENDING_AUDIT_TEXT.headline,
     variantWarning: rawFacts.variantWarning ?? null,
     rowLabels: rawFacts.rowLabels,
     items: (rawFacts.items ?? []).map((it, idx) => ({
@@ -737,17 +767,16 @@ export async function generateComparisonTwoPassWithGemini(
         x: clampCoord(it.coords?.x, 50, 12, 90),
         y: clampCoord(it.coords?.y, 45, 14, 86),
       },
-      vibeLine: it.vibeLine?.trim() || "Fakta inti siap — Otti lagi audit klaimnya...",
+      // Pass 1 only gathers facts, so any claim it writes anyway is not an audit
+      vibeLine: PENDING_AUDIT_TEXT.vibeLine,
       good:
         Array.isArray(it.good) && it.good.length > 0
           ? it.good.slice(0, 4)
           : ["Data spek awal sudah dikumpulkan"],
       minus: it.minus?.trim() || "Cek detail kompromi di tabel.",
       longTermIssues: it.longTermIssues,
-      claim: it.claim?.trim() || "Klaim: \"Lagi dibedah Otti...\"",
-      reality:
-        it.reality?.trim() ||
-        "Otti lagi nyocokin klaim marketing vs keluhan lapangan 3–6 bulan...",
+      claim: PENDING_AUDIT_TEXT.claim,
+      reality: PENDING_AUDIT_TEXT.reality,
       rows: it.rows ?? {},
     })),
     sources,
@@ -770,6 +799,7 @@ export async function generateComparisonTwoPassWithGemini(
 
   const pass1Dataset: ComparisonDataset = {
     ...pass1Draft,
+    auditStatus: "pending",
     items: groundedItems,
     telemetry: {
       searchQueryCount: searchQueries.length,
@@ -790,35 +820,56 @@ export async function generateComparisonTwoPassWithGemini(
 
   // --- PASS 2: CYNICAL AUDITOR (0 extra search queries) ---
   const tPass2 = Date.now();
-  const hasPersonalPref = Boolean(
-    req.customPriority?.trim() || req.maxBudget?.trim()
-  );
-  const preferenceSuffix = buildUserPreferencePrompt(
-    req.customPriority,
-    req.maxBudget
-  );
-
+  let dataset: ComparisonDataset;
   try {
-    const auditorPayload = {
-      tag: pass1Dataset.tag,
-      category: pass1Dataset.category,
-      variantWarning: pass1Dataset.variantWarning,
-      items: pass1Dataset.items.map((it) => ({
-        id: it.id,
-        name: it.name,
-        variantAssumed: it.variantAssumed,
-        tagPrice: it.tagPrice,
-        realPrice: it.realPrice,
-        hematScoreLocked: it.scores.hemat,
-        rows: it.rows,
-        good: it.good,
-        minus: it.minus,
-        longTermIssues: it.longTermIssues,
-        verifiedWeb: it.citation?.verified ?? false,
-      })),
-    };
+    dataset = await runAuditPass(ai, model, pass1Dataset, req);
+  } catch (auditErr) {
+    console.warn("[CekDulu] Pass 2 auditor failed:", auditErr);
+    dataset = settleAudit(pass1Dataset, false);
+  }
 
-    const res2 = await ai.models.generateContent({
+  return {
+    dataset,
+    source: "gemini",
+    grounded: isGrounded,
+    model: modelLabel,
+    pass1Ms,
+    pass2Ms: Date.now() - tPass2,
+  };
+}
+
+async function runAuditPass(
+  ai: GoogleGenAI,
+  model: string,
+  dataset: ComparisonDataset,
+  preference: { customPriority?: string; maxBudget?: string }
+): Promise<ComparisonDataset> {
+  const auditorPayload = {
+    tag: dataset.tag,
+    category: dataset.category,
+    variantWarning: dataset.variantWarning,
+    items: dataset.items.map((it) => ({
+      id: it.id,
+      name: it.name,
+      variantAssumed: it.variantAssumed,
+      tagPrice: it.tagPrice,
+      realPrice: it.realPrice,
+      hematScoreLocked: it.scores.hemat,
+      rows: it.rows,
+      good: it.good,
+      minus: it.minus,
+      longTermIssues: it.longTermIssues,
+      mentionedInWebSource: it.citation?.verified ?? false,
+    })),
+  };
+  const preferenceSuffix = buildUserPreferencePrompt(
+    preference.customPriority,
+    preference.maxBudget
+  );
+
+  const response = await generateText(
+    ai,
+    {
       model,
       contents: [
         {
@@ -832,78 +883,54 @@ export async function generateComparisonTwoPassWithGemini(
       ],
       config: {
         systemInstruction: PASS2_AUDITOR_INSTRUCTION,
-        temperature: 0.35,
         responseMimeType: "application/json",
-        thinkingConfig: { thinkingBudget: 512 },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
-    });
-    const pass2Ms = Date.now() - tPass2;
-    const rawAuditText = res2.text;
-    if (!rawAuditText) {
-      throw new Error("Empty Pass 2 response");
-    }
+    },
+    AI_LIMITS.audit
+  );
 
-    const parsedAudit = extractJsonObject(rawAuditText) as AuditPassPayload;
+  const parsedAudit = extractJsonObject(response.text) as AuditPassPayload;
 
-    let normalizedRec: PersonalRecommendation | undefined;
-    if (hasPersonalPref && parsedAudit.recommendation) {
-      const recCheck = PersonalRecommendationSchema.safeParse(
-        parsedAudit.recommendation
-      );
-      if (recCheck.success) {
-        normalizedRec = normalizeRecommendation(
-          recCheck.data,
-          pass1Dataset.items,
-          req.maxBudget
-        );
-      }
-    }
-
-    const merged = mergeAuditIntoDataset(pass1Dataset, {
-      ...parsedAudit,
-      recommendation: normalizedRec,
-    });
-    const pass2Tokens = res2.usageMetadata?.totalTokenCount ?? 0;
-
-    const finalDataset = ComparisonDatasetSchema.parse({
-      ...merged,
-      telemetry: {
-        searchQueryCount: searchQueries.length,
-        groundedItemCount,
-        totalTokens: (pass1Tokens ?? 0) + pass2Tokens,
-      },
-    });
-
-    return {
-      dataset: finalDataset,
-      source: "gemini",
-      grounded: isGrounded,
-      model: modelLabel,
-      pass1Ms,
-      pass2Ms,
-    };
-  } catch (auditErr) {
-    console.warn(
-      "[CekDulu] Pass 2 auditor failed, returning calibrated Pass 1 dataset:",
-      auditErr
+  let recommendation: PersonalRecommendation | undefined;
+  if (preferenceSuffix && parsedAudit.recommendation) {
+    const recCheck = PersonalRecommendationSchema.safeParse(
+      parsedAudit.recommendation
     );
-    const pass2Ms = Date.now() - tPass2;
-    const fallbackHeadline =
-      pass1Dataset.items.length >= 2
-        ? `${pass1Dataset.items[0].name} vs ${pass1Dataset.items[1].name}: cek hitungan real-nya di bawah`
-        : pass1Dataset.tag;
-    return {
-      dataset: {
-        ...pass1Dataset,
-        headline: fallbackHeadline,
-      },
-      source: "gemini",
-      grounded: isGrounded,
-      model: modelLabel,
-      pass1Ms,
-      pass2Ms,
-    };
+    if (recCheck.success) {
+      recommendation = normalizeRecommendation(
+        recCheck.data,
+        dataset.items,
+        preference.maxBudget
+      );
+    }
   }
+
+  const merged = mergeAuditIntoDataset(dataset, {
+    ...parsedAudit,
+    recommendation,
+  });
+  return ComparisonDatasetSchema.parse({
+    ...merged,
+    telemetry: {
+      ...dataset.telemetry,
+      totalTokens:
+        (dataset.telemetry?.totalTokens ?? 0) +
+        (response.usageMetadata?.totalTokenCount ?? 0),
+    },
+  });
+}
+
+/** Repeats only Pass 2 on a dataset whose audit failed or missed some products. */
+export async function retryAuditWithGemini(params: {
+  dataset: ComparisonDataset;
+  customPriority?: string;
+  maxBudget?: string;
+}): Promise<ComparisonDataset> {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+  const { client: ai } = createGenAIClient();
+  if (!ai) throw new Error("Audit needs a configured Gemini client");
+  return runAuditPass(ai, model, params.dataset, params);
 }
 
 const ADD_CONTENDER_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang kecil anti-ketipu iklan yang lincah, kritis pada klaim lebay & biaya tersembunyi, tapi akrab sama user ("kamu").
@@ -1013,23 +1040,23 @@ export async function generateSingleContenderWithGemini(params: {
   if (openUrl) tools.push({ urlContext: {} });
   if (useSearch) tools.push({ googleSearch: {} });
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: {
-      systemInstruction: ADD_CONTENDER_SYSTEM_INSTRUCTION,
-      temperature: 0.35,
-      thinkingConfig: { thinkingBudget: 0 },
-      ...(tools.length > 0 ? { tools } : { responseMimeType: "application/json" }),
+  const response = await generateText(
+    ai,
+    {
+      model,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        systemInstruction: ADD_CONTENDER_SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        ...(tools.length > 0
+          ? { tools }
+          : { responseMimeType: "application/json" }),
+      },
     },
-  });
+    AI_LIMITS.research
+  );
 
-  const text = response.text;
-  if (!text) {
-    throw new Error("Empty response when adding contender");
-  }
-
-  const parsed = extractJsonObject(text) as Record<string, unknown>;
+  const parsed = extractJsonObject(response.text) as Record<string, unknown>;
   if (parsed && typeof parsed === "object") {
     parsed.costData = sanitizeCostData(parsed.costData);
   }
@@ -1122,23 +1149,21 @@ export async function generateFollowUpAnswerWithGemini(params: {
 
   const prompt = `DATA PERBANDINGAN:\n${JSON.stringify(compactContext, null, 2)}${historyText}\nPERTANYAAN BARU USER:\n${question}`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: {
-      systemInstruction: FOLLOWUP_SYSTEM_INSTRUCTION,
-      temperature: 0.3,
-      thinkingConfig: { thinkingBudget: 0 },
-      responseMimeType: "application/json",
+  const response = await generateText(
+    ai,
+    {
+      model,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        systemInstruction: FOLLOWUP_SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        responseMimeType: "application/json",
+      },
     },
-  });
+    AI_LIMITS.light
+  );
 
-  const text = response.text;
-  if (!text) {
-    throw new Error("Empty follow-up response from Gemini");
-  }
-
-  const parsed = extractJsonObject(text) as {
+  const parsed = extractJsonObject(response.text) as {
     answer?: unknown;
     suggestedPickId?: unknown;
   };
@@ -1213,23 +1238,21 @@ export async function generateRecommendationWithGemini(params: {
     JSON.stringify(compactItems, null, 2),
   ].join("\n");
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: {
-      systemInstruction: RECOMMEND_SYSTEM_INSTRUCTION,
-      temperature: 0.3,
-      thinkingConfig: { thinkingBudget: 0 },
-      responseMimeType: "application/json",
+  const response = await generateText(
+    ai,
+    {
+      model,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        systemInstruction: RECOMMEND_SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        responseMimeType: "application/json",
+      },
     },
-  });
+    AI_LIMITS.light
+  );
 
-  const text = response.text;
-  if (!text) {
-    throw new Error("Empty recommendation response from Gemini API");
-  }
-
-  const parsed = extractJsonObject(text);
+  const parsed = extractJsonObject(response.text);
   const validated = PersonalRecommendationSchema.parse(parsed);
   const normalized = normalizeRecommendation(
     validated,
@@ -1383,25 +1406,23 @@ export async function generateDiscoveryWithGemini(
     "Carikan 3 hingga 4 produk NYATA SPESIFIK (merek + nama model yang bisa dibeli di Indonesia sekarang, BUKAN penjelasan umum/kategori), lengkap dengan harga Rupiah, real cost, overclaim vs realita, dan field 'recommendation' yang memilih opsi terbaik buat user."
   );
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts: [{ text: promptLines.join("\n") }] }],
-    config: {
-      systemInstruction: DISCOVER_SYSTEM_INSTRUCTION,
-      temperature: 0.4,
-      thinkingConfig: { thinkingBudget: 0 },
-      ...(useSearch
-        ? { tools: [{ googleSearch: {} }] }
-        : { responseMimeType: "application/json" }),
+  const response = await generateText(
+    ai,
+    {
+      model,
+      contents: [{ role: "user", parts: [{ text: promptLines.join("\n") }] }],
+      config: {
+        systemInstruction: DISCOVER_SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        ...(useSearch
+          ? { tools: [{ googleSearch: {} }] }
+          : { responseMimeType: "application/json" }),
+      },
     },
-  });
+    AI_LIMITS.discover
+  );
 
-  const text = response.text;
-  if (!text) {
-    throw new Error("Empty discovery response from Gemini API");
-  }
-
-  const parsed = extractJsonObject(text) as Record<string, unknown>;
+  const parsed = extractJsonObject(response.text) as Record<string, unknown>;
   if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) {
     parsed.items = parsed.items.map((rawItem) => {
       if (!rawItem || typeof rawItem !== "object") return rawItem;

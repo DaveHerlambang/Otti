@@ -8,6 +8,7 @@ import type {
   ProductItem,
   SleeperPick,
 } from "./schema";
+import { sentenceMentionsProduct } from "./source-match.ts";
 
 export interface RawGroundingSupport {
   text: string;
@@ -271,47 +272,10 @@ export function calibrateCostMetrics(
   });
 }
 
-const STOP_WORDS = new Set([
-  "yang",
-  "dan",
-  "atau",
-  "untuk",
-  "dengan",
-  "dari",
-  "harga",
-  "rp",
-  "mulai",
-  "sekitar",
-  "pro",
-  "plus",
-  "max",
-  "mini",
-  "edition",
-  "series",
-  "versi",
-  "standar",
-  "original",
-  "official",
-]);
-
-function extractMatchTokens(name: string): string[] {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((tok) => tok.length >= 3 && !STOP_WORDS.has(tok));
-}
-
-function extractPriceDigits(priceText: string): string[] {
-  const matches = priceText.match(/\d[\d.,]{2,}/g) ?? [];
-  return matches
-    .map((m) => m.replace(/[.,]/g, ""))
-    .filter((d) => d.length >= 4);
-}
-
 /**
  * Maps Vertex AI `groundingMetadata.groundingSupports` segments onto individual
  * `ProductItem`s using deduplicated source indices (pointing into `sources[]`).
+ * A match only means the source mentions that exact product, not that its price fits.
  */
 export function mapGroundingSupportsToItems(
   items: ProductItem[],
@@ -327,23 +291,10 @@ export function mapGroundingSupportsToItems(
   }
 
   return items.map((item) => {
-    const tokens = extractMatchTokens(item.name);
-    const priceNums = extractPriceDigits(item.tagPrice);
     const matchedIndices = new Set<number>();
 
     for (const sup of supports) {
-      const segLower = sup.text.toLowerCase();
-      const segDigits = sup.text.replace(/[.,]/g, "");
-
-      let tokenHits = 0;
-      for (const tok of tokens) {
-        if (segLower.includes(tok)) tokenHits += 1;
-      }
-
-      const requiredHits = tokens.length <= 2 ? 1 : 2;
-      const priceHit = priceNums.some((p) => segDigits.includes(p));
-
-      if (tokenHits >= requiredHits || (tokenHits >= 1 && priceHit)) {
+      if (sentenceMentionsProduct(item.name, sup.text)) {
         for (const rawIdx of sup.chunkIndices) {
           const mapped = rawChunkIndexToSourceIndex.get(rawIdx);
           if (mapped !== undefined && mapped < sources.length) {
@@ -484,6 +435,66 @@ export interface AuditPassPayload {
   recommendation?: PersonalRecommendation;
 }
 
+/** Shown only while Pass 2 is still running. */
+export const PENDING_AUDIT_TEXT = {
+  headline: "Otti lagi bedah klaim iklan & cari jebakannya...",
+  vibeLine: "Fakta inti siap, Otti lagi audit klaimnya...",
+  claim: 'Klaim: "Lagi dibedah Otti..."',
+  reality:
+    "Otti lagi nyocokin klaim marketing vs keluhan lapangan 3–6 bulan...",
+} as const;
+
+/** Replaces the pending text once it is clear the audit did not deliver. */
+export const UNAUDITED_TEXT = {
+  vibeLine:
+    "Ringkasan Otti belum jadi. Cek harga, kelebihan & minusnya langsung di sini ya.",
+  claim: "Klaim iklan barang ini belum sempat Otti bedah",
+  reality:
+    "Otti belum ngecek klaimnya, jadi jangan dianggap aman dulu ya.",
+} as const;
+
+const AUDITED_FIELDS = ["vibeLine", "claim", "reality"] as const;
+
+export function isItemAudited(item: ProductItem): boolean {
+  return AUDITED_FIELDS.every(
+    (key) =>
+      item[key] !== PENDING_AUDIT_TEXT[key] && item[key] !== UNAUDITED_TEXT[key]
+  );
+}
+
+/**
+ * Closes an audit, whether it worked or not: no "lagi dibedah" text survives, and
+ * `auditStatus` says how much of the dataset was really audited.
+ */
+export function settleAudit(
+  dataset: ComparisonDataset,
+  hasVerdict: boolean
+): ComparisonDataset {
+  const auditedCount = dataset.items.filter(isItemAudited).length;
+  const allAudited = auditedCount === dataset.items.length;
+
+  return {
+    ...dataset,
+    headline:
+      dataset.headline === PENDING_AUDIT_TEXT.headline
+        ? `${dataset.items.length} barang siap diadu: cek hitungan harganya dulu ya`
+        : dataset.headline,
+    items: dataset.items.map((item) => {
+      const next = { ...item };
+      for (const key of AUDITED_FIELDS) {
+        if (next[key] === PENDING_AUDIT_TEXT[key]) next[key] = UNAUDITED_TEXT[key];
+      }
+      return next;
+    }),
+    auditStatus:
+      allAudited && hasVerdict
+        ? "done"
+        : auditedCount > 0
+          ? "partial"
+          : "failed",
+  };
+}
+
 function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
@@ -545,7 +556,7 @@ export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
 /**
  * Merges Pass 2 (Cynical Auditor) output onto a calibrated Pass 1 dataset while
  * keeping deterministic TCO math (`scores.hemat`, `coords.x`, `costData`),
- * verified `citation` badges, and `sources` strictly intact.
+ * `citation` badges, and `sources` strictly intact.
  */
 export function mergeAuditIntoDataset(
   pass1Dataset: ComparisonDataset,
@@ -602,9 +613,10 @@ export function mergeAuditIntoDataset(
     .filter((q) => q.length >= 3 && q.length <= 80)
     .slice(0, 3);
 
-  return {
+  const headline = audit.headline?.trim();
+  const merged: ComparisonDataset = {
     ...pass1Dataset,
-    headline: audit.headline?.trim() || pass1Dataset.headline,
+    headline: headline || pass1Dataset.headline,
     clarifierQuestions:
       cleanClarifiers.length > 0
         ? cleanClarifiers
@@ -616,4 +628,5 @@ export function mergeAuditIntoDataset(
     recommendation: audit.recommendation ?? pass1Dataset.recommendation,
     items: mergedItems,
   };
+  return settleAudit(merged, Boolean(headline));
 }

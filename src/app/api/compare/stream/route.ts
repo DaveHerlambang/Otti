@@ -3,6 +3,7 @@ import {
   generateComparisonTwoPassWithGemini,
   generateRecommendationWithGemini,
 } from "@/lib/gemini";
+import { AiTimeoutError } from "@/lib/ai-call";
 import { hashImageBase64 } from "@/lib/image-hash";
 import { getClientIp } from "@/lib/ip";
 import { resolveItemInput, resolvePastedText } from "@/lib/link-resolver";
@@ -18,7 +19,7 @@ import {
   setCachedComparison,
 } from "@/lib/storage";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const encoder = new TextEncoder();
 
@@ -183,7 +184,7 @@ export async function POST(req: NextRequest) {
           {
             code: "UNREADABLE_LINK",
             error:
-              "Link pendek Shopee / TikTok Shop (seperti id.shp.ee atau vt.tiktok.com) gak memuat nama produk di URL-nya dan halamannya dikunci login, jadi Otti gak bisa baca otomatis (kuota kamu gak terpotong). Ketik nama produknya langsung atau pakai tab Upload Screenshot biar Otti bedah 100% akurat ya!",
+              "Link pendek Shopee / TikTok Shop (seperti id.shp.ee atau vt.tiktok.com) gak memuat nama produk di URL-nya dan halamannya dikunci login, jadi Otti gak bisa baca otomatis (kuota kamu gak terpotong). Ketik nama produknya langsung atau pakai tab Upload Screenshot ya!",
           },
           { status: 422 }
         );
@@ -313,7 +314,11 @@ export async function POST(req: NextRequest) {
           }
         );
 
-        if (generated.source === "gemini") {
+        // Shared by every visitor for 7 days, so never store an unfinished audit
+        if (
+          generated.source === "gemini" &&
+          generated.dataset.auditStatus === "done"
+        ) {
           await setCachedComparison(cacheKey, generated.dataset);
         }
 
@@ -333,11 +338,13 @@ export async function POST(req: NextRequest) {
         const refund = factsDelivered
           ? { charged: true, status: gate.status }
           : await refundIpQuota(gate.ipCounterKey, ip, vipCode);
+        const timedOut = err instanceof AiTimeoutError;
+        const quotaNote = refund.charged ? "" : " (kuota kamu gak terpotong)";
         send("error", {
-          status: 500,
-          error: `Lagi ada gangguan pas baca produknya${
-            refund.charged ? "" : " (kuota kamu gak terpotong)"
-          }. Coba ulang sebentar lagi atau pastiin minimal ada 2 produk ya.`,
+          status: timedOut ? 504 : 500,
+          error: timedOut
+            ? `Otti kelamaan nyari datanya, jadi distop dulu${quotaNote}. Coba ulang sebentar lagi ya.`
+            : `Lagi ada gangguan pas baca produknya${quotaNote}. Coba ulang sebentar lagi atau pastiin minimal ada 2 produk ya.`,
           quota: refund.status,
         });
       }

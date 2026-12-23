@@ -36,7 +36,9 @@ import type {
   RecommendResponse,
   VibeKey,
 } from "@/lib/schema";
+import { cleanShareText, SHARE_LIMITS } from "@/lib/share-card";
 import { getAdaptiveSwatch } from "@/lib/swatch";
+import { isItemAudited } from "@/lib/tco";
 
 type ViewMode = "cards" | "rows" | "map";
 
@@ -46,6 +48,9 @@ const VIBE_OPTIONS: Array<{ key: PresetVibeKey; label: string }> = [
   { key: "nyaman", label: "Enak buat daily" },
   { key: "awet", label: "Long-term / awet" },
 ];
+
+const SHARE_INPUT_CLASS =
+  "w-full h-[42px] rounded-[12px] border-[1.5px] border-[#141B29] bg-white px-3 text-[16px] sm:text-[13.5px] font-semibold text-[#141B29] outline-none focus:ring-2 focus:ring-[#1E40AF]/25";
 
 const BUDGET_FIT_STYLE: Record<
   Exclude<BudgetFit, "unknown">,
@@ -65,15 +70,28 @@ const BUDGET_FIT_STYLE: Record<
   },
 };
 
+/** What the user typed for this run, used to prefill the share form. */
+export interface ShareSeed {
+  kind: "compare" | "discover";
+  names: string[];
+  query: string;
+}
+
+interface ShareDraft {
+  names: string[];
+  query: string;
+  priority: string;
+  budget: string;
+}
+
 interface ComparisonWorkspaceProps {
   dataset: ComparisonDataset;
   meta: CompareMeta | null;
+  shareSeed: ShareSeed;
   initialPriority?: string;
   initialBudget?: string;
   vipCode?: string | null;
   isAuditing?: boolean;
-  readOnly?: boolean;
-  sharedId?: string;
   onDatasetChange?: (next: ComparisonDataset) => void;
   onOttiReact?: (tag: "bs_alert" | "celebrate", bubble?: string) => void;
 }
@@ -81,12 +99,11 @@ interface ComparisonWorkspaceProps {
 export function ComparisonWorkspace({
   dataset,
   meta,
+  shareSeed,
   initialPriority = "",
   initialBudget = "",
   vipCode = null,
   isAuditing = false,
-  readOnly = false,
-  sharedId,
   onDatasetChange,
   onOttiReact,
 }: ComparisonWorkspaceProps) {
@@ -120,6 +137,13 @@ export function ComparisonWorkspace({
   const [isAddingContender, setIsAddingContender] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
+  const [isRetryingAudit, setIsRetryingAudit] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const auditUnfinished =
+    !isAuditing &&
+    dataset.auditStatus !== undefined &&
+    dataset.auditStatus !== "done";
+
   // Phase 2: Smart Clarifier chip loading indicator
   const [activeClarifier, setActiveClarifier] = useState<string | null>(null);
 
@@ -138,67 +162,82 @@ export function ComparisonWorkspace({
   } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
 
-  // Phase 4: Permanent share link (/c/[id]) + Direct PNG card download
+  // Share link with inputs only (/c/[id]) + direct PNG download
+  const [typedNames, setTypedNames] = useState(shareSeed.names);
+  const [shareDraft, setShareDraft] = useState<ShareDraft | null>(null);
   const [isSharing, setIsSharing] = useState(false);
-  const [sharePath, setSharePath] = useState<string | null>(
-    sharedId ? `/c/${sharedId}` : null
-  );
+  const [sharePath, setSharePath] = useState<string | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [isDownloadingPng, setIsDownloadingPng] = useState(false);
   const [pngSaved, setPngSaved] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
 
-  async function ensureSharePath(): Promise<string | null> {
-    if (sharePath) return sharePath;
-    if (sharedId) return `/c/${sharedId}`;
-
-    const snapshot: ComparisonDataset = recommendation
-      ? { ...dataset, recommendation }
-      : dataset;
-    const res = await fetch("/api/share", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(vipCode ? { "x-vip-code": vipCode } : {}),
-      },
-      body: JSON.stringify({
-        dataset: snapshot,
-        vipCode: vipCode ?? undefined,
-      }),
-    });
-    const json = (await res.json()) as {
-      id?: string;
-      url?: string;
-      error?: string;
-    };
-    if (!res.ok || !json.url) {
-      setShareError(
-        json.error || "Gagal bikin link share permanen. Coba ulang ya."
-      );
-      return null;
+  async function copyShareLink(path: string) {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${path}`);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2600);
+    } catch {
+      // The link stays visible with its own "Buka" action
+      setShareCopied(false);
     }
-    setSharePath(json.url);
-    return json.url;
   }
 
-  async function handleShareComparison() {
-    if (isSharing || isAuditing) return;
+  async function handleShareClick() {
+    setShareError(null);
+    if (sharePath) {
+      await copyShareLink(sharePath);
+      return;
+    }
+    if (shareDraft) {
+      setShareDraft(null);
+      return;
+    }
+    setShareDraft({
+      // Links, pasted text and screenshots have no typed name to reuse
+      names: dataset.items.map(
+        (it, idx) =>
+          cleanShareText(typedNames[idx], SHARE_LIMITS.name) ||
+          cleanShareText(it.name, SHARE_LIMITS.name)
+      ),
+      query: cleanShareText(shareSeed.query, SHARE_LIMITS.query),
+      priority: cleanShareText(customPriorityInput, SHARE_LIMITS.priority),
+      budget: cleanShareText(maxBudgetInput, SHARE_LIMITS.budget),
+    });
+  }
+
+  async function handleCreateShare(e: React.FormEvent) {
+    e.preventDefault();
+    if (!shareDraft || isSharing) return;
     setShareError(null);
     setIsSharing(true);
     try {
-      const targetPath = await ensureSharePath();
-      if (!targetPath) return;
-      const fullUrl =
-        typeof window !== "undefined"
-          ? `${window.location.origin}${targetPath}`
-          : targetPath;
-      try {
-        await navigator.clipboard?.writeText(fullUrl);
-        setShareCopied(true);
-        window.setTimeout(() => setShareCopied(false), 2600);
-      } catch {
-        setShareCopied(false);
+      const budget = shareDraft.budget.trim() || undefined;
+      const res = await fetch("/api/share", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify(
+          shareSeed.kind === "discover"
+            ? { kind: "discover", query: shareDraft.query, budget }
+            : {
+                kind: "compare",
+                names: shareDraft.names.filter((name) => name.trim()),
+                priority: shareDraft.priority.trim() || undefined,
+                budget,
+              }
+        ),
+      });
+      const json = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !json.url) {
+        setShareError(json.error || "Gagal bikin link share. Coba ulang ya.");
+        return;
       }
+      setSharePath(json.url);
+      setShareDraft(null);
+      await copyShareLink(json.url);
       onOttiReact?.("celebrate", "Link share siap! Tinggal lempar ke temenmu!");
     } catch {
       setShareError("Koneksi lagi putus, gagal bikin link share.");
@@ -212,20 +251,25 @@ export function ComparisonWorkspace({
     setShareError(null);
     setIsDownloadingPng(true);
     try {
-      const targetPath = await ensureSharePath();
-      if (!targetPath) return;
-
-      const slug = targetPath.split("/").pop() || "compare";
-      const res = await fetch(`/api/share/${slug}/card`);
+      const res = await fetch("/api/card", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify({
+          dataset: recommendation ? { ...dataset, recommendation } : dataset,
+        }),
+      });
       if (!res.ok) {
-        setShareError("Gagal bikin gambar PNG. Coba klik lagi ya.");
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setShareError(json.error || "Gagal bikin gambar PNG. Coba klik lagi ya.");
         return;
       }
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
       link.href = objectUrl;
-      link.download = `otti-laporan-${slug}.png`;
+      link.download = `otti-laporan-${new Date().toISOString().slice(0, 10)}.png`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -233,11 +277,49 @@ export function ComparisonWorkspace({
 
       setPngSaved(true);
       window.setTimeout(() => setPngSaved(false), 2600);
-      onOttiReact?.("celebrate", "Kartu PNG udah tersimpan — siap posting!");
+      onOttiReact?.("celebrate", "Kartu PNG udah tersimpan!");
     } catch {
       setShareError("Koneksi lagi putus, gagal simpan gambar PNG.");
     } finally {
       setIsDownloadingPng(false);
+    }
+  }
+
+  async function handleRetryAudit() {
+    if (isRetryingAudit || isAddingContender) return;
+    setAuditError(null);
+    setIsRetryingAudit(true);
+    try {
+      const res = await fetch("/api/compare/audit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(vipCode ? { "x-vip-code": vipCode } : {}),
+        },
+        body: JSON.stringify({
+          dataset,
+          customPriority: initialPriority.trim() || undefined,
+          maxBudget: initialBudget.trim() || undefined,
+        }),
+      });
+      const json = (await res.json()) as {
+        dataset?: ComparisonDataset;
+        error?: string;
+      };
+      if (!res.ok || !json.dataset) {
+        setAuditError(json.error || "Auditnya masih gagal. Coba lagi ya.");
+        return;
+      }
+      onDatasetChange?.(json.dataset);
+      if (json.dataset.auditStatus === "done") {
+        onOttiReact?.("celebrate", "Audit selesai — klaim iklan udah dibedah!");
+      } else {
+        setAuditError("Masih ada barang yang belum keaudit. Coba sekali lagi ya.");
+      }
+    } catch {
+      setAuditError("Koneksi lagi putus. Coba klik lagi sebentar ya.");
+    } finally {
+      setIsRetryingAudit(false);
     }
   }
 
@@ -362,10 +444,9 @@ export function ComparisonWorkspace({
     await runRecommendationRequest(question, maxBudgetInput.trim());
   }
 
-  async function handleAddContender(e: React.FormEvent) {
-    e.preventDefault();
+  async function addContender(candidate: string, isWildcard = false) {
+    if (isAddingContender || isAuditing || isRetryingAudit) return;
     setAddError(null);
-    const candidate = newCandidateInput.trim();
     if (candidate.length < 2) {
       setAddError("Ketik nama produk atau tempel URL produk dulu ya.");
       return;
@@ -400,8 +481,15 @@ export function ComparisonWorkspace({
         return;
       }
 
-      onDatasetChange?.(json.dataset);
+      onDatasetChange?.(
+        isWildcard ? { ...json.dataset, sleeperPick: null } : json.dataset
+      );
+      setTypedNames((prev) => {
+        const next = dataset.items.map((_, idx) => prev[idx] ?? "");
+        return [...next, candidate];
+      });
       setSharePath(null);
+      setShareDraft(null);
       setOverrideRec(null);
       if (activeVibe === "custom") setUserPickedVibe("balanced");
       setNewCandidateInput("");
@@ -557,30 +645,36 @@ export function ComparisonWorkspace({
 
   function renderCitationBadge(item: ProductItem, compact = false) {
     if (!item.citation) return null;
-    const sources = dataset.sources ?? [];
-    const firstIdx = item.citation.sourceIndices[0];
-    const firstSource =
-      firstIdx !== undefined ? sources[firstIdx] : undefined;
+    const cited = item.citation.sourceIndices.flatMap((idx) => {
+      const source = dataset.sources?.[idx];
+      return source ? [{ idx, source }] : [];
+    });
 
-    if (item.citation.verified && firstSource) {
-      const nums = item.citation.sourceIndices
-        .map((idx) => `[${idx + 1}]`)
-        .join("");
+    if (cited.length > 0) {
       return (
-        <a
-          href={firstSource.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`Sumber terverifikasi: ${firstSource.title} (${firstSource.domain})`}
-          className={`inline-flex items-center gap-1 rounded-full border border-[#141B29] bg-[#DDEBE4] hover:bg-[#CBE2D6] text-[#174D3C] font-extrabold no-underline transition-colors ${
+        <span
+          title="Ada halaman web yang nyebut barang ini. Harganya tetap perlu kamu cek di sana."
+          className={`inline-flex items-center gap-1 rounded-full border border-[#141B29] bg-[#DDEBE4] text-[#174D3C] font-extrabold ${
             compact
-              ? "text-[9.5px] px-1.5 py-0.5"
-              : "text-[10.5px] px-2 py-0.5"
+              ? "text-[9.5px] pl-1.5 pr-1"
+              : "text-[10.5px] pl-2 pr-1"
           }`}
         >
-          <Check className="w-2.5 h-2.5 stroke-[3] shrink-0" />
-          <span>Terverifikasi {nums}</span>
-        </a>
+          <span>Ada sumber</span>
+          {cited.map(({ idx, source }) => (
+            <a
+              key={idx}
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`${source.title} (${source.domain})`}
+              aria-label={`Buka sumber ${idx + 1}: ${source.title}`}
+              className="px-1 py-1 text-[#174D3C] underline hover:text-[#1E40AF]"
+            >
+              [{idx + 1}]
+            </a>
+          ))}
+        </span>
       );
     }
 
@@ -601,12 +695,34 @@ export function ComparisonWorkspace({
     return null;
   }
 
-  function toggleClaim(id: string) {
-    const opening = !openClaims[id];
-    setOpenClaims((prev) => ({ ...prev, [id]: !prev[id] }));
-    if (opening) {
+  function toggleClaim(item: ProductItem) {
+    const opening = !openClaims[item.id];
+    setOpenClaims((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+    if (opening && isItemAudited(item)) {
       onOttiReact?.("bs_alert", "Tuh kan, klaim iklannya doang manis!");
     }
+  }
+
+  function renderShareField(
+    label: string,
+    key: "query" | "priority" | "budget",
+    maxLength: number
+  ) {
+    if (!shareDraft) return null;
+    return (
+      <label className="block space-y-1 text-[12px] font-bold text-[#4C5667]">
+        <span>{label}</span>
+        <input
+          type="text"
+          value={shareDraft[key]}
+          maxLength={maxLength}
+          onChange={(e) =>
+            setShareDraft({ ...shareDraft, [key]: e.target.value })
+          }
+          className={SHARE_INPUT_CLASS}
+        />
+      </label>
+    );
   }
 
   const shiftY: Record<VibeKey, number> = {
@@ -641,32 +757,28 @@ export function ComparisonWorkspace({
                   <span>{dataset.sources?.length} sumber web</span>
                 </a>
               )}
-              {!readOnly && !isAuditing && (
+              {!isAuditing && (
                 <button
                   type="button"
-                  onClick={handleShareComparison}
-                  disabled={isSharing}
+                  onClick={handleShareClick}
+                  aria-expanded={shareDraft !== null}
                   className={`inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#141B29] cursor-pointer transition-colors ${
                     shareCopied
                       ? "bg-[#DDEBE4] text-[#174D3C]"
                       : "bg-[#F3E4B8] hover:bg-[#EDDA9E] text-[#141B29]"
                   }`}
                 >
-                  {isSharing ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : shareCopied ? (
+                  {shareCopied ? (
                     <Check className="w-3 h-3 stroke-[3]" />
                   ) : (
                     <Share2 className="w-3 h-3" />
                   )}
                   <span>
-                    {isSharing
-                      ? "Bikin link..."
-                      : shareCopied
-                        ? "Link disalin!"
-                        : sharePath
-                          ? "Salin link share"
-                          : "Bagikan"}
+                    {shareCopied
+                      ? "Link disalin!"
+                      : sharePath
+                        ? "Salin link share"
+                        : "Bagikan"}
                   </span>
                 </button>
               )}
@@ -698,7 +810,7 @@ export function ComparisonWorkspace({
                 </button>
               )}
             </div>
-            {sharePath && !readOnly && (
+            {sharePath && (
               <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-[10px] border border-[#141B29] bg-[#F6F5F0] px-2.5 py-1 text-[11.5px] font-semibold text-[#141B29] fade-in">
                 <span className="font-mono text-[#1E40AF]">{sharePath}</span>
                 <a
@@ -713,9 +825,79 @@ export function ComparisonWorkspace({
               </div>
             )}
             {shareError && (
-              <div className="mt-2 text-[12px] font-bold text-[#9F3A4C]">
+              <div
+                role="alert"
+                className="mt-2 text-[12px] font-bold text-[#9F3A4C]"
+              >
                 {shareError}
               </div>
+            )}
+            {shareDraft && (
+              <form
+                onSubmit={handleCreateShare}
+                className="mt-3 max-w-[560px] rounded-[14px] border-[1.5px] border-[#141B29] bg-[#FAF9F5] p-3.5 sm:p-4 flex flex-col gap-3 fade-in"
+              >
+                <p className="m-0 text-[13px] leading-[1.5] text-[#4C5667]">
+                  <strong className="text-[#141B29]">
+                    Cuma ini yang kelihatan di link:
+                  </strong>{" "}
+                  harga, skor, dan hasil audit gak ikut. Cek dulu, ubah atau
+                  kosongin kalau ada yang gak mau kamu bagiin.
+                </p>
+                {shareSeed.kind === "discover" ? (
+                  renderShareField("Yang dicari", "query", SHARE_LIMITS.query)
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {shareDraft.names.map((name, idx) => (
+                        <label
+                          key={idx}
+                          className="block space-y-1 text-[12px] font-bold text-[#4C5667]"
+                        >
+                          <span>Barang {idx + 1}</span>
+                          <input
+                            type="text"
+                            value={name}
+                            maxLength={SHARE_LIMITS.name}
+                            onChange={(e) =>
+                              setShareDraft({
+                                ...shareDraft,
+                                names: shareDraft.names.map((n, i) =>
+                                  i === idx ? e.target.value : n
+                                ),
+                              })
+                            }
+                            className={SHARE_INPUT_CLASS}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {renderShareField(
+                      "Yang paling penting (opsional)",
+                      "priority",
+                      SHARE_LIMITS.priority
+                    )}
+                  </>
+                )}
+                {renderShareField(
+                  "Max budget (opsional)",
+                  "budget",
+                  SHARE_LIMITS.budget
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <span className="text-[12px] text-[#647084]">
+                    Link berlaku 90 hari
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={isSharing}
+                    className="btn-pop h-[42px] px-4 text-[13.5px] inline-flex items-center justify-center gap-2"
+                  >
+                    {isSharing && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{isSharing ? "Bikin link..." : "Bikin link"}</span>
+                  </button>
+                </div>
+              </form>
             )}
             <h2 className="text-[20px] sm:text-[28px] font-extrabold leading-[1.2] tracking-tight mt-2 text-[#141B29]">
               {dataset.headline}
@@ -736,7 +918,7 @@ export function ComparisonWorkspace({
             )}
           </div>
 
-          <div className="grid grid-cols-3 sm:flex gap-1.5 w-full lg:w-auto shrink-0">
+          <div className="grid grid-cols-3 sm:flex gap-1.5 w-full lg:w-auto shrink-0 self-start">
             {(
               [
                 { id: "cards", label: "Summary cards", shortLabel: "Cards" },
@@ -764,6 +946,38 @@ export function ComparisonWorkspace({
           </div>
         </div>
 
+        {auditUnfinished && (
+          <div className="rounded-[14px] border-[1.5px] border-[#9F3A4C] bg-[#FBF3F4] px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 fade-in">
+            <div className="flex items-start gap-2.5 text-[13px] sm:text-[13.5px] leading-[1.5] text-[#7D2434]">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <strong>
+                  {dataset.auditStatus === "partial"
+                    ? "Auditnya belum lengkap."
+                    : "Auditnya gagal."}
+                </strong>{" "}
+                {dataset.auditStatus === "partial"
+                  ? "Ada bagian yang belum sempat Otti bedah."
+                  : "Harga & faktanya bisa kamu lihat, tapi klaim iklannya belum dibedah dan skornya masih kasar."}
+                {auditError && (
+                  <span role="alert" className="block font-bold">
+                    {auditError}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleRetryAudit}
+              disabled={isRetryingAudit || isAddingContender}
+              className="btn-pop h-[42px] px-4 text-[13.5px] inline-flex items-center justify-center gap-2 shrink-0"
+            >
+              {isRetryingAudit && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{isRetryingAudit ? "Lagi diaudit..." : "Coba audit lagi"}</span>
+            </button>
+          </div>
+        )}
+
         {/* Priority Chips + Real Cost Switch */}
         <div className="pt-3.5 sm:pt-4 border-t-[1.5px] border-[#E2E5EB] flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -790,33 +1004,32 @@ export function ComparisonWorkspace({
                 </button>
               );
             })}
-            {!readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setAddPanelOpen(false);
+                if (recommendation && activeVibe !== "custom") {
+                  setUserPickedVibe("custom");
+                  setCustomPanelOpen(false);
+                } else {
+                  setCustomPanelOpen((prev) => !prev);
+                }
+              }}
+              className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                activeVibe === "custom" || customPanelOpen
+                  ? "bg-[#1E40AF] text-white"
+                  : "bg-[#F3E4B8] text-[#3B2F10] hover:bg-[#EDDA9E]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>
+                {recommendation ? "Custom & budget" : "+ Custom & budget"}
+              </span>
+            </button>
+            {dataset.items.length < 4 && onDatasetChange && (
               <button
                 type="button"
-                onClick={() => {
-                  setAddPanelOpen(false);
-                  if (recommendation && activeVibe !== "custom") {
-                    setUserPickedVibe("custom");
-                    setCustomPanelOpen(false);
-                  } else {
-                    setCustomPanelOpen((prev) => !prev);
-                  }
-                }}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-extrabold border-[1.5px] border-[#141B29] cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                  activeVibe === "custom" || customPanelOpen
-                    ? "bg-[#1E40AF] text-white"
-                    : "bg-[#F3E4B8] text-[#3B2F10] hover:bg-[#EDDA9E]"
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>
-                  {recommendation ? "Custom & budget" : "+ Custom & budget"}
-                </span>
-              </button>
-            )}
-            {!readOnly && dataset.items.length < 4 && onDatasetChange && (
-              <button
-                type="button"
+                disabled={isAuditing || isRetryingAudit}
                 onClick={() => {
                   setCustomPanelOpen(false);
                   setAddPanelOpen((prev) => !prev);
@@ -860,7 +1073,10 @@ export function ComparisonWorkspace({
         {/* Inline "+ Tambah penantang" Form */}
         {addPanelOpen && dataset.items.length < 4 && (
           <form
-            onSubmit={handleAddContender}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addContender(newCandidateInput.trim());
+            }}
             className="rounded-[14px] border-[1.5px] border-[#141B29] bg-[#FAF9F5] p-3.5 sm:p-4 space-y-3 fade-in"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -911,8 +1127,7 @@ export function ComparisonWorkspace({
         )}
 
         {/* Smart Clarifier Chips (1-tap verdict sharpening, 0 extra search queries) */}
-        {!readOnly &&
-          (dataset.clarifierQuestions?.length ?? 0) > 0 &&
+        {(dataset.clarifierQuestions?.length ?? 0) > 0 &&
           !customPanelOpen &&
           !addPanelOpen && (
           <div className="pt-3 border-t border-[#E2E5EB] flex flex-wrap items-center gap-2">
@@ -1331,13 +1546,13 @@ export function ComparisonWorkspace({
                     <button
                       key={`claim-${colIdx}-${it.id}`}
                       type="button"
-                      onClick={() => toggleClaim(it.id)}
+                      onClick={() => toggleClaim(it)}
                       className="p-3 text-left bg-transparent hover:bg-[#F6F5F0] border-0 cursor-pointer flex flex-col justify-between gap-1.5"
                     >
                       <div className="space-y-1">
                         <div
                           className={`text-[12px] leading-[1.45] text-[#4C5667] ${
-                            isOpen ? "line-through" : ""
+                            isOpen && isItemAudited(it) ? "line-through" : ""
                           }`}
                         >
                           {it.claim}
@@ -1486,7 +1701,7 @@ export function ComparisonWorkspace({
 
                   <button
                     type="button"
-                    onClick={() => toggleClaim(it.id)}
+                    onClick={() => toggleClaim(it)}
                     className="w-full text-left rounded-[13px] border-[1.5px] border-[#141B29] bg-[#F6F5F0] hover:bg-[#DCE7F5]/40 p-3 cursor-pointer transition-colors"
                   >
                     <div className="flex justify-between items-center text-[12px] font-extrabold text-[#1E40AF]">
@@ -1510,7 +1725,7 @@ export function ComparisonWorkspace({
                     </div>
                     <div
                       className={`text-[13.5px] text-[#4C5667] mt-1 ${
-                        isOpen ? "line-through" : ""
+                        isOpen && isItemAudited(it) ? "line-through" : ""
                       }`}
                     >
                       {it.claim}
@@ -1552,9 +1767,14 @@ export function ComparisonWorkspace({
                   <Sparkles className="w-3 h-3" />
                   WILDCARD OTTI · OPSI LEBIH WARAS
                 </span>
-                <span className="font-mono text-[12px] font-extrabold text-[#141B29] bg-white px-2.5 py-0.5 rounded-full border border-[#141B29]">
-                  {dataset.sleeperPick.approxPrice}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[12px] font-extrabold text-[#141B29] bg-white px-2.5 py-0.5 rounded-full border border-[#141B29]">
+                    {dataset.sleeperPick.approxPrice}
+                  </span>
+                  <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#F3E4B8] text-[#3B2F10] border border-[#141B29]">
+                    Belum dicek harganya
+                  </span>
+                </div>
               </div>
               <div className="p-4 sm:p-5 space-y-1.5">
                 <div className="text-[16px] sm:text-[17.5px] font-extrabold text-[#141B29]">
@@ -1568,6 +1788,35 @@ export function ComparisonWorkspace({
                     <strong className="text-[#141B29]">Catatan jujur:</strong>{" "}
                     {dataset.sleeperPick.tradeoff}
                   </p>
+                )}
+                {dataset.items.length < 4 && onDatasetChange && (
+                  <div className="pt-2 space-y-2">
+                    <button
+                      type="button"
+                      disabled={isAddingContender || isRetryingAudit}
+                      onClick={() =>
+                        addContender(dataset.sleeperPick!.name, true)
+                      }
+                      className="btn-pop h-[42px] px-4 text-[13.5px] inline-flex items-center justify-center gap-2"
+                    >
+                      {isAddingContender ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ArrowLeftRight className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isAddingContender ? "Lagi nyari..." : "Adu sekarang"}
+                      </span>
+                    </button>
+                    {addError && !addPanelOpen && (
+                      <p
+                        role="alert"
+                        className="m-0 text-[13px] font-bold text-[#9F3A4C]"
+                      >
+                        {addError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1911,7 +2160,6 @@ export function ComparisonWorkspace({
       )}
 
       {/* BOUNDED FOLLOW-UP Q&A ("Tanya Lanjutan ke Otti", max 3 turns, 0 search queries) */}
-      {!readOnly && (
       <div data-otti-ledge className="pop-box overflow-hidden bg-white">
         <button
           type="button"
@@ -2064,9 +2312,8 @@ export function ComparisonWorkspace({
           </div>
         )}
       </div>
-      )}
 
-      {/* VERIFIED WEB SOURCES / CITATIONS PANEL */}
+      {/* WEB SOURCES PANEL */}
       <div
         id="sources-panel"
         data-otti-ledge
@@ -2083,7 +2330,7 @@ export function ComparisonWorkspace({
               </h3>
               <p className="text-[12.5px] text-[#4C5667]">
                 {(dataset.sources?.length ?? 0) > 0
-                  ? "Otti gak asal ngomong — ini link web asli yang Otti cek langsung lewat Google Search."
+                  ? "Ini halaman web yang Otti temuin lewat Google Search. Harganya bisa berubah, jadi cek lagi di sana sebelum checkout ya."
                   : meta?.source === "preset"
                     ? "Preset contoh ini udah Otti pilihin biar gratis 0 kuota. Coba masukin barang sendiri biar Otti cariin bukti web aslinya!"
                     : "Hasil diambil dari pengetahuan model + input kamu (aktifkan ENABLE_SEARCH_GROUNDING=true untuk tautan Google Search live)."}
@@ -2092,7 +2339,7 @@ export function ComparisonWorkspace({
           </div>
           {(dataset.sources?.length ?? 0) > 0 && (
             <span className="text-[12px] font-extrabold px-3 py-1 rounded-full bg-[#DDEBE4] text-[#174D3C] border border-[#141B29]">
-              {dataset.sources?.length} sumber terverifikasi
+              {dataset.sources?.length} sumber web
             </span>
           )}
         </div>
@@ -2118,7 +2365,7 @@ export function ComparisonWorkspace({
                     {src.domain}
                   </span>
                   <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#D6DAE2] text-[#141B29]">
-                    #{idx + 1}
+                    [{idx + 1}]
                   </span>
                 </div>
               </a>

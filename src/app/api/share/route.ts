@@ -1,53 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { getClientIp } from "@/lib/ip";
-import { ComparisonDatasetSchema } from "@/lib/schema";
-import {
-  checkAndConsumeShareQuota,
-  createSharedComparison,
-} from "@/lib/storage";
-
-const ShareRequestSchema = z.object({
-  dataset: ComparisonDatasetSchema,
-  vipCode: z.string().max(40).optional(),
-});
+import { ShareRequestSchema } from "@/lib/schema";
+import { toShareCard } from "@/lib/share-card";
+import { checkAndConsumeShareQuota, createShare } from "@/lib/storage";
 
 export async function POST(req: NextRequest) {
-  const ip = getClientIp(req);
-
   try {
-    const rawBody = await req.json();
-    const parsed = ShareRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
+    const body: unknown = await req.json().catch(() => null);
+    const parsed = ShareRequestSchema.safeParse(body);
+    const card = parsed.success ? toShareCard(parsed.data) : null;
+    if (!card) {
       return NextResponse.json(
-        { error: "Data perbandingan tidak valid untuk dibagikan." },
+        {
+          error:
+            "Isi dulu minimal 2 nama produk ya. Link web gak ikut disimpan, jadi pakai namanya.",
+        },
         { status: 400 }
       );
     }
 
-    const vipCode =
-      req.headers.get("x-vip-code") ?? parsed.data.vipCode ?? null;
-    const gate = await checkAndConsumeShareQuota(ip, vipCode);
+    const gate = await checkAndConsumeShareQuota(
+      "share",
+      getClientIp(req),
+      req.headers.get("x-vip-code")
+    );
     if (!gate.allowed) {
       return NextResponse.json(
-        {
-          error:
-            "Batas buat link share hari ini udah penuh. Coba lagi besok ya!",
-        },
+        { error: "Batas buat link share hari ini udah penuh. Coba lagi besok ya!" },
         { status: 429 }
       );
     }
 
-    const record = await createSharedComparison(parsed.data.dataset);
-    return NextResponse.json({
-      id: record.id,
-      url: `/c/${record.id}`,
-      createdAt: record.createdAt,
-    });
+    const id = await createShare(card);
+    return NextResponse.json({ url: `/c/${id}` });
   } catch (err) {
     console.error("[Otti] /api/share error:", err);
     return NextResponse.json(
-      { error: "Gagal bikin link share permanen. Coba klik lagi ya." },
+      { error: "Gagal bikin link share. Coba klik lagi ya." },
       { status: 500 }
     );
   }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateDiscoveryWithGemini } from "@/lib/gemini";
+import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
 import { DiscoverRequestSchema, type CompareResponse } from "@/lib/schema";
 import {
@@ -11,7 +12,7 @@ import {
   setCachedComparison,
 } from "@/lib/storage";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
@@ -107,14 +108,19 @@ export async function POST(req: NextRequest) {
     const refund = quotaConsumed
       ? await refundIpQuota(consumedIpKey, ip, activeVipCode)
       : undefined;
+    const timedOut = err instanceof AiTimeoutError;
+    const quotaNote =
+      refund && !refund.charged ? " (kuota kamu gak terpotong)" : "";
     return NextResponse.json(
       {
-        error: refund && !refund.charged
-          ? "Lagi ada gangguan pas nyariin rekomendasinya (kuota kamu gak terpotong). Coba ulang sebentar lagi ya."
-          : "Lagi ada gangguan pas nyariin rekomendasinya. Coba ulang sebentar lagi ya.",
+        error: `${
+          timedOut
+            ? "Otti kelamaan nyariin rekomendasinya, jadi distop dulu"
+            : "Lagi ada gangguan pas nyariin rekomendasinya"
+        }${quotaNote}. Coba ulang sebentar lagi ya.`,
         ...(refund ? { quota: refund.status } : {}),
       },
-      { status: 500 }
+      { status: timedOut ? 504 : 500 }
     );
   }
 }

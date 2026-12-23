@@ -12,7 +12,10 @@ import {
   mapGroundingSupportsToItems,
   mergeAuditIntoDataset,
   mergeContenderIntoDataset,
+  PENDING_AUDIT_TEXT,
   sanitizeCostData,
+  settleAudit,
+  UNAUDITED_TEXT,
 } from "./tco.ts";
 import { hashImageBase64 } from "./image-hash.ts";
 import { fitScreenshotSize } from "./screenshot-size.ts";
@@ -281,6 +284,66 @@ describe("tco deterministic math & calibration", () => {
     assert.equal(audited.items[0].scores.awet, 74);
     assert.equal(audited.items[0].coords.y, 26);
     assert.equal(audited.items[0].reality, "Buka Chrome + Figma langsung swap ke SSD.");
+  });
+
+  it("never lets pending audit text survive as a final result", () => {
+    const pendingItem = (id: string) =>
+      makeItem({ id, name: id, ...PENDING_AUDIT_TEXT });
+    const pass1 = ComparisonDatasetSchema.parse({
+      tag: "Tech",
+      headline: PENDING_AUDIT_TEXT.headline,
+      auditStatus: "pending",
+      rowLabels: [
+        { key: "a", label: "A" },
+        { key: "b", label: "B" },
+      ],
+      items: [pendingItem("satu"), pendingItem("dua")],
+    });
+    const patch = (id: string) => ({
+      id,
+      vibeLine: "Oke",
+      claim: "Klaim asli",
+      reality: "Faktanya",
+    });
+    const hasPendingText = (ds: unknown) =>
+      Object.values(PENDING_AUDIT_TEXT).some((text) =>
+        JSON.stringify(ds).includes(JSON.stringify(text))
+      );
+    assert.ok(hasPendingText(pass1));
+
+    const done = mergeAuditIntoDataset(pass1, {
+      headline: "Satu menang",
+      itemAudits: [patch("satu"), patch("dua")],
+    });
+    assert.equal(done.auditStatus, "done");
+
+    const partial = mergeAuditIntoDataset(pass1, {
+      headline: "Satu menang",
+      itemAudits: [patch("satu")],
+    });
+    assert.equal(partial.auditStatus, "partial");
+    assert.equal(partial.items[1].claim, UNAUDITED_TEXT.claim);
+
+    const noVerdict = mergeAuditIntoDataset(pass1, {
+      headline: " ",
+      itemAudits: [patch("satu"), patch("dua")],
+    });
+    assert.equal(noVerdict.auditStatus, "partial");
+
+    const failed = settleAudit(pass1, false);
+    assert.equal(failed.auditStatus, "failed");
+
+    for (const ds of [done, partial, noVerdict, failed]) {
+      assert.equal(hasPendingText(ds), false);
+      ComparisonDatasetSchema.parse(ds);
+    }
+
+    // Retrying completes what was missing and keeps what already worked
+    const retried = mergeAuditIntoDataset(partial, {
+      headline: "Satu menang",
+      itemAudits: [patch("dua")],
+    });
+    assert.equal(retried.auditStatus, "done");
   });
 
   it("maps every preset cardBg and swatch to an adaptive dark-safe token", () => {

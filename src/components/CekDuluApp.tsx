@@ -16,7 +16,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { ComparisonWorkspace } from "./ComparisonWorkspace";
+import { ComparisonWorkspace, type ShareSeed } from "./ComparisonWorkspace";
 import {
   OttiPetOverlay,
   type OttiReactionEvent,
@@ -25,7 +25,9 @@ import { ThemeToggle } from "./ThemeToggle";
 import { VipModal } from "./VipModal";
 import { PRESET_CARDS, PRESET_DATASETS, type PresetKey } from "@/lib/presets";
 import { fitScreenshotSize } from "@/lib/screenshot-size";
+import { parsePrefillHash } from "@/lib/share-card";
 import { getAdaptiveSwatch } from "@/lib/swatch";
+import { settleAudit } from "@/lib/tco";
 import { APP_VERSION } from "@/lib/version";
 import type {
   CompareMeta,
@@ -191,6 +193,13 @@ export function CekDuluApp() {
   const [dataset, setDataset] = useState<ComparisonDataset | null>(null);
   const [meta, setMeta] = useState<CompareMeta | null>(null);
   const [compareRunId, setCompareRunId] = useState(0);
+  const [shareSeed, setShareSeed] = useState<ShareSeed>({
+    kind: "compare",
+    names: [],
+    query: "",
+  });
+  // A slow earlier request must not overwrite or close the audit of a newer one
+  const requestIdRef = useRef(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadStep, setLoadStep] = useState<1 | 2 | 3>(1);
   const [streamStageLabel, setStreamStageLabel] = useState<string | null>(null);
@@ -232,6 +241,36 @@ export function CekDuluApp() {
       .catch(() => {
         // keep default silently
       });
+  }, []);
+
+  // Fill the form from a share link's "Adu versi kamu". Never starts the AI by itself,
+  // because that would spend the visitor's quota without asking.
+  useEffect(() => {
+    function applyPrefill() {
+      const card = parsePrefillHash(window.location.hash);
+      if (!card) return;
+      window.history.replaceState(null, "", window.location.pathname);
+      setStage("input");
+      setErrorMsg(null);
+      setCustomPriority(card.priority ?? "");
+      setMaxBudget(card.budget ?? "");
+      if (card.kind === "discover") {
+        setAppMode("discover");
+        setDiscoverQuery(card.query ?? "");
+      } else {
+        setAppMode("compare");
+        setInputMode("name");
+        setActivePreset(null);
+        setSlots(card.names);
+      }
+    }
+
+    const timer = window.setTimeout(applyPrefill, 0);
+    window.addEventListener("hashchange", applyPrefill);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", applyPrefill);
+    };
   }, []);
 
   function handleSlotChange(idx: number, value: string) {
@@ -312,13 +351,33 @@ export function CekDuluApp() {
       setSlots([...(PRESET_DATASETS.cushion.slots ?? ["", ""])]);
     }
 
+    const requestId = ++requestIdRef.current;
+    const isStale = () => requestIdRef.current !== requestId;
+
+    setShareSeed({
+      kind: "compare",
+      names: presetToUse
+        ? [...(PRESET_DATASETS[presetToUse].slots ?? [])]
+        : inputMode === "name"
+          ? slots.map((s) => s.trim()).filter(Boolean)
+          : [],
+      query: "",
+    });
     setStage("loading");
     setLoadStep(1);
     setIsAuditing(false);
     setStreamStageLabel("Mengecek link & nyiapin perbandingan...");
 
     let receivedFacts = false;
+    let receivedError = false;
     let receivedAudit = false;
+
+    // Facts arrived but the audit never did: say so instead of "lagi dibedah" forever
+    const closeUnfinishedAudit = () => {
+      setIsAuditing(false);
+      setDataset((prev) => prev && settleAudit(prev, false));
+      triggerOttiReaction("bs_alert", "Auditnya gagal nih, coba lagi ya!");
+    };
 
     try {
       const payload = {
@@ -340,6 +399,8 @@ export function CekDuluApp() {
         },
         body: JSON.stringify(payload),
       });
+
+      if (isStale()) return;
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!res.ok || !contentType.includes("text/event-stream")) {
@@ -425,7 +486,13 @@ export function CekDuluApp() {
             setCompareRunId((n) => n + 1);
             setStage("result");
           }
-          if (payloadData.dataset.recommendation) {
+          const { auditStatus } = payloadData.dataset;
+          if (auditStatus && auditStatus !== "done") {
+            triggerOttiReaction(
+              "bs_alert",
+              "Auditnya belum beres, coba audit lagi ya!"
+            );
+          } else if (payloadData.dataset.recommendation) {
             if (payloadData.dataset.recommendation.recommendedItemId === null) {
               triggerOttiReaction(
                 "bs_alert",
@@ -455,6 +522,7 @@ export function CekDuluApp() {
           }
           setIsAuditing(false);
           if (!receivedFacts) {
+            receivedError = true;
             setStage("input");
             setErrorMsg(msg);
           }
@@ -463,6 +531,10 @@ export function CekDuluApp() {
 
       while (true) {
         const { value, done } = await reader.read();
+        if (isStale()) {
+          void reader.cancel();
+          return;
+        }
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -485,18 +557,22 @@ export function CekDuluApp() {
         }
       }
 
-      if (!receivedFacts && !receivedAudit) {
+      if (receivedFacts && !receivedAudit) {
+        closeUnfinishedAudit();
+      } else if (!receivedAudit && !receivedError) {
         setStage("input");
         setErrorMsg("Koneksi ke server terputus sebelum data siap. Coba lagi ya.");
       }
     } catch {
-      setIsAuditing(false);
-      if (!receivedFacts) {
+      if (isStale() || receivedAudit) return;
+      if (receivedFacts) {
+        closeUnfinishedAudit();
+      } else {
         setStage("input");
         setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
       }
     } finally {
-      setStreamStageLabel(null);
+      if (!isStale()) setStreamStageLabel(null);
     }
   }
 
@@ -510,6 +586,8 @@ export function CekDuluApp() {
       return;
     }
 
+    const requestId = ++requestIdRef.current;
+    setShareSeed({ kind: "discover", names: [], query: trimmedQuery });
     setStage("loading");
     setLoadStep(1);
 
@@ -539,6 +617,7 @@ export function CekDuluApp() {
         error?: string;
         quota?: QuotaStatus;
       };
+      if (requestIdRef.current !== requestId) return;
 
       if (json.quota) setQuota(json.quota);
 
@@ -562,6 +641,7 @@ export function CekDuluApp() {
         triggerOttiReaction("celebrate", "Nih barang beneran yang Otti cariin!");
       }
     } catch {
+      if (requestIdRef.current !== requestId) return;
       setStage("input");
       setErrorMsg("Koneksi ke server lagi bermasalah. Coba lagi sebentar ya.");
     } finally {
@@ -1348,6 +1428,7 @@ export function CekDuluApp() {
             key={compareRunId}
             dataset={dataset}
             meta={meta}
+            shareSeed={shareSeed}
             initialPriority={customPriority}
             initialBudget={maxBudget}
             vipCode={vipCode}

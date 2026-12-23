@@ -20,7 +20,7 @@ export default function SharedComparisonNotFound() {
             Link perbandingannya gak ketemu nih
           </h1>
           <p className="text-[13.5px] text-[#4C5667] leading-relaxed">
-            Bisa jadi link-nya salah ketik atau belum tersimpan. Yuk langsung
+            Bisa jadi link-nya salah ketik atau udah lewat 90 hari. Yuk langsung
             bandingin barang incaranmu sendiri bareng Otti!
           </p>
         </div>

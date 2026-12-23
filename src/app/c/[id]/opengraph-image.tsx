@@ -1,8 +1,9 @@
 import { ImageResponse } from "next/og";
-import { getSharedComparison } from "@/lib/storage";
+import { describeShare } from "@/lib/share-card";
+import { getShare } from "@/lib/storage";
 import { APP_VERSION } from "@/lib/version";
 
-export const alt = "Hasil perbandingan produk oleh Otti";
+export const alt = "Barang yang lagi dibandingin bareng Otti";
 export const size = {
   width: 1200,
   height: 630,
@@ -23,17 +24,14 @@ export default async function ShareOpenGraphImage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const record = await getSharedComparison(id);
-
-  const tag = record?.dataset.tag ?? "Otti · Anti-Ketipu Iklan";
-  const headline = record
-    ? truncate(record.dataset.headline, 108)
-    : "Bandingin barang sebelum beli — bongkar harga jebakan & klaim iklan lebay.";
-  const items = record
-    ? [...record.dataset.items]
-        .sort((a, b) => b.scores.balanced - a.scores.balanced)
-        .slice(0, 4)
-    : [];
+  const share = await getShare(id);
+  const names = share?.names ?? [];
+  const headline =
+    share?.kind === "compare"
+      ? "Kamu tim mana?"
+      : share
+        ? truncate(describeShare(share), 108)
+        : "Bandingin barang sebelum beli, bongkar harga jebakan & klaim iklan lebay.";
 
   return new ImageResponse(
     (
@@ -90,21 +88,6 @@ export default async function ShareOpenGraphImage({
               >
                 OTTI · ANTI-KETIPU IKLAN
               </div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  background: "#DCE7F5",
-                  color: "#1E3A8A",
-                  border: "2px solid #141B29",
-                  borderRadius: "999px",
-                  padding: "8px 18px",
-                  fontSize: "19px",
-                  fontWeight: 700,
-                }}
-              >
-                {truncate(tag, 34)}
-              </div>
             </div>
 
             <div
@@ -124,7 +107,7 @@ export default async function ShareOpenGraphImage({
             </div>
           </div>
 
-          {/* Center Verdict Headline */}
+          {/* Center Headline */}
           <div
             style={{
               display: "flex",
@@ -135,7 +118,7 @@ export default async function ShareOpenGraphImage({
           >
             <div
               style={{
-                fontSize: items.length > 0 ? "44px" : "48px",
+                fontSize: "48px",
                 fontWeight: 800,
                 color: "#141B29",
                 lineHeight: 1.18,
@@ -146,7 +129,7 @@ export default async function ShareOpenGraphImage({
             </div>
 
             {/* Product Contender Pills */}
-            {items.length > 0 && (
+            {names.length > 0 && (
               <div
                 style={{
                   display: "flex",
@@ -154,72 +137,25 @@ export default async function ShareOpenGraphImage({
                   gap: "14px",
                 }}
               >
-                {items.map((it, idx) => (
+                {names.map((name, idx) => (
                   <div
-                    key={it.id}
+                    key={idx}
                     style={{
                       display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "space-between",
+                      alignItems: "center",
                       background: CARD_SWATCHES[idx % CARD_SWATCHES.length],
                       border: "2.5px solid #141B29",
                       borderRadius: "18px",
-                      padding: "14px 20px",
-                      minWidth: items.length <= 2 ? "470px" : "245px",
-                      flex: "1 1 0%",
+                      padding: "18px 24px",
+                      width: "490px",
+                      minHeight: "92px",
+                      fontSize: "27px",
+                      fontWeight: 800,
+                      color: "#141B29",
+                      lineHeight: 1.2,
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "10px",
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: "15px",
-                          fontWeight: 800,
-                          color: idx === 0 ? "#0F766E" : "#4C5667",
-                        }}
-                      >
-                        {idx === 0 ? "#1 PILIHAN OTTI" : `OPSI #${idx + 1}`}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "16px",
-                          fontWeight: 800,
-                          color: "#141B29",
-                          background: "#FFFFFF",
-                          border: "1.5px solid #141B29",
-                          borderRadius: "999px",
-                          padding: "2px 10px",
-                        }}
-                      >
-                        {it.scores.balanced}%
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        fontSize: "23px",
-                        fontWeight: 800,
-                        color: "#141B29",
-                        marginTop: "6px",
-                      }}
-                    >
-                      {truncate(it.name, 26)}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: "17px",
-                        fontWeight: 700,
-                        color: "#3B4454",
-                        marginTop: "4px",
-                      }}
-                    >
-                      {truncate(it.realPrice || it.tagPrice, 28)}
-                    </div>
+                    {truncate(name, 56)}
                   </div>
                 ))}
               </div>
@@ -241,7 +177,7 @@ export default async function ShareOpenGraphImage({
           >
             <span>otti-app.vercel.app/c/{id}</span>
             <span style={{ color: "#1E40AF", fontWeight: 800 }}>
-              Cek hitungan asli &amp; bongkar klaim iklan →
+              Adu versi kamu →
             </span>
           </div>
         </div>

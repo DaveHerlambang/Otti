@@ -76,6 +76,7 @@ export type CostBreakdown = z.infer<typeof CostBreakdownSchema>;
 
 export const ItemCitationSchema = z.object({
   sourceIndices: z.array(z.number().int().nonnegative()).max(4),
+  // True when a source mentions the product. Does not mean its price was checked.
   verified: z.boolean(),
 });
 export type ItemCitation = z.infer<typeof ItemCitationSchema>;
@@ -124,6 +125,14 @@ export const ComparisonTelemetrySchema = z.object({
 });
 export type ComparisonTelemetry = z.infer<typeof ComparisonTelemetrySchema>;
 
+export const AuditStatusSchema = z.enum([
+  "pending",
+  "done",
+  "partial",
+  "failed",
+]);
+export type AuditStatus = z.infer<typeof AuditStatusSchema>;
+
 export const ComparisonDatasetSchema = z.object({
   tag: z.string().min(1),
   category: CategoryKeySchema.optional(),
@@ -137,6 +146,8 @@ export const ComparisonDatasetSchema = z.object({
   sources: z.array(GroundingSourceSchema).optional(),
   searchQueries: z.array(z.string()).optional(),
   telemetry: ComparisonTelemetrySchema.optional(),
+  // Absent on presets, "Cariin" results and datasets saved before v1.2.0
+  auditStatus: AuditStatusSchema.optional(),
   recommendation: PersonalRecommendationSchema.optional(),
 });
 export type ComparisonDataset = z.infer<typeof ComparisonDatasetSchema>;
@@ -177,6 +188,42 @@ export interface AddContenderResponse {
     latencyMs: number;
     model?: string;
   };
+}
+
+export const AuditRequestSchema = z.object({
+  dataset: ComparisonDatasetSchema,
+  customPriority: z.string().max(300).optional(),
+  maxBudget: z.string().max(80).optional(),
+  vipCode: z.string().max(40).optional(),
+});
+
+export const ShareRequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("compare"),
+    names: z.array(z.string().max(300)).min(2).max(4),
+    priority: z.string().max(300).optional(),
+    budget: z.string().max(80).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("discover"),
+    query: z.string().max(400),
+    budget: z.string().max(80).optional(),
+  }),
+]);
+
+export const ReportCardRequestSchema = z.strictObject({
+  dataset: ComparisonDatasetSchema,
+});
+
+export const ShareVoteRequestSchema = z.strictObject({
+  choice: z.number().int().min(0).max(3),
+});
+
+export interface ShareVotes {
+  /** Index of the product this device picked, or null before voting. */
+  choice: number | null;
+  /** Votes per product. Hidden until this device has voted. */
+  counts: number[] | null;
 }
 
 export const FollowUpTurnSchema = z.object({

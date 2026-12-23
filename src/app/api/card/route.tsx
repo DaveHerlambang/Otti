@@ -1,5 +1,8 @@
+import { NextResponse, type NextRequest } from "next/server";
 import { ImageResponse } from "next/og";
-import { getSharedComparison } from "@/lib/storage";
+import { getClientIp } from "@/lib/ip";
+import { ReportCardRequestSchema, type ComparisonDataset } from "@/lib/schema";
+import { checkAndConsumeShareQuota } from "@/lib/storage";
 import { APP_VERSION } from "@/lib/version";
 
 const CARD_HEADER_BG = ["#DCE7F5", "#F3DCE0", "#F3E4B8", "#DDEBE4"];
@@ -11,18 +14,44 @@ function clip(text: string | undefined | null, max: number): string {
   return clean.slice(0, max - 1).trimEnd() + "...";
 }
 
-export async function GET(
-  _req: Request,
-  context: { params: Promise<{ id: string }> }
-) {
-  const { id } = await context.params;
-  const record = await getSharedComparison(id);
-
-  if (!record) {
-    return new Response("Comparison not found", { status: 404 });
+/** Renders the caller's own result as a PNG. Nothing is stored. */
+export async function POST(req: NextRequest) {
+  const body: unknown = await req.json().catch(() => null);
+  const parsed = ReportCardRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Data perbandingannya gak lengkap buat dijadiin gambar." },
+      { status: 400 }
+    );
   }
 
-  const ds = record.dataset;
+  const gate = await checkAndConsumeShareQuota(
+    "png",
+    getClientIp(req),
+    req.headers.get("x-vip-code")
+  );
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { error: "Batas simpan PNG hari ini udah penuh. Coba lagi besok ya!" },
+      { status: 429 }
+    );
+  }
+
+  try {
+    const png = await buildReportImage(parsed.data.dataset).arrayBuffer();
+    return new Response(png, {
+      headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+    });
+  } catch (err) {
+    console.error("[Otti] /api/card PNG render error:", err);
+    return NextResponse.json(
+      { error: "Gagal bikin gambar PNG. Coba klik lagi ya." },
+      { status: 500 }
+    );
+  }
+}
+
+function buildReportImage(ds: ComparisonDataset): ImageResponse {
   const rec = ds.recommendation;
   const sortedItems = [...ds.items].sort((a, b) => {
     const scoreA = rec?.itemScores?.[a.id] ?? a.scores.balanced;
@@ -49,8 +78,7 @@ export async function GET(
     (hasSleeper ? 170 : 0) +
     95;
 
-  try {
-    const img = new ImageResponse(
+  return new ImageResponse(
       (
         <div
           style={{
@@ -364,7 +392,7 @@ export async function GET(
                               fontWeight: 800,
                             }}
                           >
-                            Terverifikasi Web
+                            Ada sumber web
                           </div>
                         )}
                         {item.variantAssumed && (
@@ -678,7 +706,7 @@ export async function GET(
                       fontWeight: 800,
                     }}
                   >
-                    WILDCARD OTTI · OPSI LAIN YANG LEBIH WARAS
+                    WILDCARD OTTI · BELUM DICEK HARGANYA
                   </div>
                   <div
                     style={{
@@ -734,10 +762,10 @@ export async function GET(
               color: "#4C5667",
             }}
           >
-            <div style={{ display: "flex" }}>{`otti-app.vercel.app/c/${id}`}</div>
+            <div style={{ display: "flex" }}>otti-app.vercel.app</div>
             <div style={{ display: "flex", color: "#1E40AF" }}>
               {(ds.sources?.length ?? 0) > 0
-                ? `${ds.sources?.length} sumber web terverifikasi · Otti v${APP_VERSION}`
+                ? `${ds.sources?.length} sumber web · Otti v${APP_VERSION}`
                 : `Otti · Si Kecil Anti-Ketipu Iklan · v${APP_VERSION}`}
             </div>
           </div>
@@ -747,22 +775,5 @@ export async function GET(
         width,
         height,
       }
-    );
-
-    const pngBuffer = await img.arrayBuffer();
-    return new Response(pngBuffer, {
-      status: 200,
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Length": String(pngBuffer.byteLength),
-        "Cache-Control": "public, max-age=3600",
-      },
-    });
-  } catch (err) {
-    console.error("[Otti] /api/share/[id]/card PNG render error:", err);
-    return new Response(
-      JSON.stringify({ error: "Failed to render report PNG" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
-  }
+  );
 }

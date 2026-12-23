@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateFollowUpAnswerWithGemini } from "@/lib/gemini";
+import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
 import {
   AskFollowUpRequestSchema,
@@ -7,7 +8,7 @@ import {
 } from "@/lib/schema";
 import { checkAndConsumeRecommendQuota } from "@/lib/storage";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const MAX_FOLLOWUP_TURNS = 3;
 
@@ -76,9 +77,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(response);
   } catch (err) {
     console.error("[Otti] /api/compare/ask error:", err);
+    const timedOut = err instanceof AiTimeoutError;
     return NextResponse.json(
-      { error: "Otti lagi sedikit blank pas jawab pertanyaan tadi. Coba kirim ulang ya." },
-      { status: 500 }
+      {
+        error: timedOut
+          ? "Otti kelamaan mikirin jawabannya, jadi distop dulu. Coba kirim ulang ya."
+          : "Otti lagi sedikit blank pas jawab pertanyaan tadi. Coba kirim ulang ya.",
+      },
+      { status: timedOut ? 504 : 500 }
     );
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateRecommendationWithGemini } from "@/lib/gemini";
+import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
 import {
   RecommendRequestSchema,
@@ -7,7 +8,7 @@ import {
 } from "@/lib/schema";
 import { checkAndConsumeRecommendQuota } from "@/lib/storage";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
@@ -69,12 +70,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(response);
   } catch (err) {
     console.error("[CekDulu] /api/recommend error:", err);
+    const timedOut = err instanceof AiTimeoutError;
     return NextResponse.json(
       {
-        error:
-          "Gagal nyusun rekomendasi personal. Coba klik lagi sebentar ya.",
+        error: timedOut
+          ? "Otti kelamaan nyusun rekomendasinya, jadi distop dulu. Coba klik lagi sebentar ya."
+          : "Gagal nyusun rekomendasi personal. Coba klik lagi sebentar ya.",
       },
-      { status: 500 }
+      { status: timedOut ? 504 : 500 }
     );
   }
 }

@@ -1,11 +1,14 @@
 import crypto from "crypto";
 import { FieldValue, Firestore } from "@google-cloud/firestore";
+import { io } from "next/cache";
 import { getVercelWifAuthClient } from "./gcp-auth";
+import type { ComparisonDataset, QuotaStatus, ShareVotes } from "./schema";
 import {
-  ComparisonDatasetSchema,
-  type ComparisonDataset,
-  type QuotaStatus,
-} from "./schema";
+  buildShareDocument,
+  readShareDocument,
+  type ShareCard,
+  type SharedCard,
+} from "./share-card";
 
 const DAILY_IP_LIMIT = Math.max(1, Number(process.env.DAILY_IP_LIMIT ?? "2"));
 const DAILY_GLOBAL_LIMIT = Math.max(
@@ -91,7 +94,8 @@ export function getStorageBackend(): "firestore" | "memory" {
 const globalStore = globalThis as typeof globalThis & {
   __ottiMemoryCache?: Map<string, { dataset: ComparisonDataset; expiresAt: number }>;
   __ottiMemoryCounters?: Map<string, number>;
-  __ottiSharedComparisons?: Map<string, SharedComparisonRecord>;
+  __ottiShares?: Map<string, Record<string, unknown>>;
+  __ottiShareVotes?: Map<string, { counts: number[]; voters: Map<string, number> }>;
 };
 
 const memoryCache =
@@ -103,22 +107,14 @@ const memoryCache =
 const memoryCounters =
   globalStore.__ottiMemoryCounters ??
   (globalStore.__ottiMemoryCounters = new Map<string, number>());
-const memoryShared =
-  globalStore.__ottiSharedComparisons ??
-  (globalStore.__ottiSharedComparisons = new Map<
-    string,
-    SharedComparisonRecord
-  >());
-
-export interface SharedComparisonRecord {
-  id: string;
-  dataset: ComparisonDataset;
-  createdAt: string;
-}
+const memoryShares = (globalStore.__ottiShares ??= new Map());
+const memoryShareVotes = (globalStore.__ottiShareVotes ??= new Map());
 
 const SHARE_ID_RE = /^[a-zA-Z0-9_-]{6,16}$/;
+// Counted separately per action, none of them call the AI
 const DAILY_SHARE_IP_LIMIT = 20;
 const DAILY_SHARE_GLOBAL_LIMIT = 200;
+export type ShareAction = "share" | "png" | "vote";
 
 function getTodayKey(): string {
   // WIB (UTC+7) daily reset
@@ -157,7 +153,9 @@ export function buildCacheKey(parts: {
     customPriority: (parts.customPriority ?? "").trim().toLowerCase(),
     maxBudget: (parts.maxBudget ?? "").trim().toLowerCase(),
   });
-  return "cmp_v2_" + hashValue(normalized);
+  // Bump whenever the shape or meaning of a cached dataset changes.
+  // v3: v2 entries may hold a failed audit.
+  return "cmp_v3_" + hashValue(normalized);
 }
 
 export async function getCachedComparison(
@@ -423,6 +421,7 @@ export async function checkAndConsumeRecommendQuota(
 }
 
 export async function checkAndConsumeShareQuota(
+  action: ShareAction,
   ip: string,
   vipCode?: string | null
 ): Promise<{
@@ -434,8 +433,8 @@ export async function checkAndConsumeShareQuota(
   }
 
   const day = getTodayKey();
-  const ipKey = `share_ip_${day}_${hashValue(ip || "unknown")}`;
-  const globalKey = `share_global_${day}`;
+  const ipKey = `${action}_ip_${day}_${hashValue(ip || "unknown")}`;
+  const globalKey = `${action}_global_${day}`;
 
   const [ipUsed, globalUsed] = await Promise.all([
     getCounter(ipKey),
@@ -457,73 +456,107 @@ function generateShareId(): string {
   return crypto.randomBytes(6).toString("base64url").slice(0, 8);
 }
 
-/**
- * Persists a permanent read-only comparison snapshot for `/c/[id]`.
- * Stored in Firestore `comparisons` collection under `share_<id>` (no TTL expiry).
- */
-export async function createSharedComparison(
-  dataset: ComparisonDataset
-): Promise<SharedComparisonRecord> {
+/** Stores a share link's inputs under `share_<id>`. Never holds a comparison result. */
+export async function createShare(card: ShareCard): Promise<string> {
   const id = generateShareId();
-  const record: SharedComparisonRecord = {
-    id,
-    dataset,
-    createdAt: new Date().toISOString(),
-  };
+  const document = buildShareDocument(id, card, Date.now());
 
   const db = getFirestore();
   if (db) {
-    try {
-      await db
-        .collection("comparisons")
-        .doc(`share_${id}`)
-        .set({
-          ...record,
-          isShared: true,
-        });
-      // Also mirror in memory for instant read-your-writes in dev
-      memoryShared.set(id, record);
-      return record;
-    } catch (err) {
-      console.warn("[Otti] Firestore share write error:", err);
-    }
+    await db.collection("comparisons").doc(`share_${id}`).set(document);
+  } else {
+    memoryShares.set(id, document);
   }
-
-  memoryShared.set(id, record);
-  return record;
+  return id;
 }
 
-export async function getSharedComparison(
-  id: string
-): Promise<SharedComparisonRecord | null> {
+export async function getShare(id: string): Promise<SharedCard | null> {
   if (!SHARE_ID_RE.test(id)) return null;
+
+  // Whether a link has expired depends on request time, so never prerender it
+  await io();
+  const db = getFirestore();
+  if (!db) return readShareDocument(id, memoryShares.get(id), Date.now());
+
+  try {
+    const snap = await db.collection("comparisons").doc(`share_${id}`).get();
+    return readShareDocument(id, snap.data(), Date.now());
+  } catch (err) {
+    console.warn("[Otti] Firestore share read error:", err);
+    return null;
+  }
+}
+
+function shareVoteRefs(db: Firestore, shareId: string, deviceId: string) {
+  const totalRef = db.collection("share_votes").doc(shareId);
+  return {
+    totalRef,
+    voterRef: totalRef.collection("voters").doc(hashValue(deviceId)),
+  };
+}
+
+function toVoteCounts(raw: unknown, optionCount: number): number[] {
+  const counts = (raw ?? {}) as Record<string, unknown>;
+  return Array.from({ length: optionCount }, (_, i) => Number(counts[i] ?? 0));
+}
+
+export async function getShareVotes(
+  shareId: string,
+  deviceId: string | undefined,
+  optionCount: number
+): Promise<ShareVotes> {
+  const notVoted: ShareVotes = { choice: null, counts: null };
+  if (!deviceId) return notVoted;
 
   const db = getFirestore();
   if (db) {
-    try {
-      const snap = await db.collection("comparisons").doc(`share_${id}`).get();
-      if (snap.exists) {
-        const raw = snap.data() as Partial<SharedComparisonRecord> | undefined;
-        const parsed = ComparisonDatasetSchema.safeParse(raw?.dataset);
-        if (parsed.success) {
-          return {
-            id,
-            dataset: parsed.data,
-            createdAt:
-              typeof raw?.createdAt === "string"
-                ? raw.createdAt
-                : new Date().toISOString(),
-          };
-        }
-      }
-    } catch (err) {
-      console.warn("[Otti] Firestore share read error:", err);
-    }
+    const { totalRef, voterRef } = shareVoteRefs(db, shareId, deviceId);
+    const [total, voter] = await db.getAll(totalRef, voterRef);
+    if (!voter.exists) return notVoted;
+    return {
+      choice: Number(voter.data()?.choice),
+      counts: toVoteCounts(total.data()?.counts, optionCount),
+    };
   }
 
-  const cached = memoryShared.get(id);
-  if (!cached) return null;
-  const parsed = ComparisonDatasetSchema.safeParse(cached.dataset);
-  if (!parsed.success) return null;
-  return { ...cached, dataset: parsed.data };
+  const votes = memoryShareVotes.get(shareId);
+  const choice = votes?.voters.get(hashValue(deviceId));
+  if (!votes || choice === undefined) return notVoted;
+  return { choice, counts: [...votes.counts] };
+}
+
+/** Records one vote per device. A second vote changes nothing and returns the first. */
+export async function castShareVote(
+  shareId: string,
+  deviceId: string,
+  choice: number,
+  optionCount: number
+): Promise<ShareVotes> {
+  const db = getFirestore();
+  if (db) {
+    const { totalRef, voterRef } = shareVoteRefs(db, shareId, deviceId);
+    await db.runTransaction(async (tx) => {
+      const voter = await tx.get(voterRef);
+      if (voter.exists) return;
+      const updatedAt = new Date().toISOString();
+      tx.set(voterRef, { choice, updatedAt });
+      tx.set(
+        totalRef,
+        { counts: { [choice]: FieldValue.increment(1) }, updatedAt },
+        { merge: true }
+      );
+    });
+  } else {
+    const votes = memoryShareVotes.get(shareId) ?? {
+      counts: Array<number>(optionCount).fill(0),
+      voters: new Map<string, number>(),
+    };
+    memoryShareVotes.set(shareId, votes);
+    const voter = hashValue(deviceId);
+    if (!votes.voters.has(voter)) {
+      votes.voters.set(voter, choice);
+      votes.counts[choice] += 1;
+    }
+  }
+  return getShareVotes(shareId, deviceId, optionCount);
 }

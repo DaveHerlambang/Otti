@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateSingleContenderWithGemini } from "@/lib/gemini";
+import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
 import { resolveItemInput } from "@/lib/link-resolver";
 import {
@@ -8,7 +9,7 @@ import {
 } from "@/lib/schema";
 import { checkAndConsumeRecommendQuota } from "@/lib/storage";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
@@ -84,9 +85,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(response);
   } catch (err) {
     console.error("[Otti] /api/compare/add error:", err);
+    const timedOut = err instanceof AiTimeoutError;
     return NextResponse.json(
-      { error: "Gagal nambahin penantang baru. Coba ulang sebentar lagi ya." },
-      { status: 500 }
+      {
+        error: timedOut
+          ? "Otti kelamaan nyari data barang ini, jadi distop dulu. Coba ulang sebentar lagi ya."
+          : "Gagal nambahin penantang baru. Coba ulang sebentar lagi ya.",
+      },
+      { status: timedOut ? 504 : 500 }
     );
   }
 }

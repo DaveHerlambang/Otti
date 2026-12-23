@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- "Kamu tim mana?" poll on shared pages, with one vote per device and results shown only after voting (`/api/share/[id]/vote`).
+- "Adu versi kamu" / "Cariin versi kamu" on shared pages, which fills in the form without starting the AI.
+- "Coba audit lagi" repeats only the audit when it failed or missed a product (`/api/compare/audit`).
+- "Adu sekarang" adds the Wildcard pick to the comparison.
+
+### Changed
+- Share links (`/c/[id]`) now contain only the product names or search request, priority and budget that the sender reviews first. New links expire after 90 days and are not indexed. Links made earlier still open but show product names only.
+- `Simpan PNG` now uses `POST /api/card`, which stores nothing.
+- The "Terverifikasi" badge is now "Ada sumber [1] [2]", where each number opens its own source, and Wildcard prices are labelled "Belum dicek harganya".
+- Gemini calls have a time limit and at most one retry for temporary errors or empty replies (`src/lib/ai-call.ts`), and use the supported thinking levels. AI routes may run for up to 120 seconds.
+- Daily limits now apply to creating share links, PNG reports and votes.
+
+### Fixed
+- Failed or partial audits are no longer shown as final results or saved to the shared cache.
+- A source is linked only when it names the exact product, so an A55 article is no longer cited for an A35 (`src/lib/source-match.ts`).
+- Adding a product no longer fails when Gemini returns a map position outside the allowed range. Compare, add and discover share `sanitizeProductItem()`, and the add prompt now explains the map axes.
+- The server's error message is no longer replaced by a generic connection error, and a reply to an older request can no longer overwrite a newer one.
+
+### Removed
+- Read-only result pages for shared links and the `/api/share/[id]/card` route.
+
 ## [1.1.3] - 2026-12-23
 
 ### Security

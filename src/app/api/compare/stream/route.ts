@@ -1,9 +1,9 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   generateComparisonTwoPassWithGemini,
   generateRecommendationWithGemini,
 } from "@/lib/gemini";
+import { hashImageBase64 } from "@/lib/image-hash";
 import { getClientIp } from "@/lib/ip";
 import { resolveItemInput, resolvePastedText } from "@/lib/link-resolver";
 import { PRESET_DATASETS } from "@/lib/presets";
@@ -14,6 +14,7 @@ import {
   checkAndConsumeRecommendQuota,
   getCachedComparison,
   getQuotaStatus,
+  refundIpQuota,
   setCachedComparison,
 } from "@/lib/storage";
 
@@ -229,11 +230,7 @@ export async function POST(req: NextRequest) {
 
     // 3. Check Firestore / Memory Cache BEFORE consuming quota!
     const imageHashes = (normalizedData.images ?? []).map((img) =>
-      crypto
-        .createHash("sha256")
-        .update(img.base64.slice(0, 2000))
-        .digest("hex")
-        .slice(0, 12)
+      hashImageBase64(img.base64)
     );
     const cacheKey = buildCacheKey({
       mode: normalizedData.mode,
@@ -280,53 +277,69 @@ export async function POST(req: NextRequest) {
 
     // 5. Stream Two-Pass Agentic Compare (Pass 1 Researcher -> Pass 2 Cynical Auditor)
     return createSseResponse(async (send) => {
-      send("stage", {
-        stage: "researching",
-        label:
-          normalizedData.openUrls?.length
-            ? "Tahap 1/2 · Otti lagi baca halaman link & cek harga pasar Indo..."
-            : "Tahap 1/2 · Otti lagi riset harga real & keluhan 3–6 bulan...",
-      });
+      let factsDelivered = false;
 
-      const generated = await generateComparisonTwoPassWithGemini(
-        normalizedData,
-        {
-          onFactsReady: (pass1Dataset, info) => {
-            send("facts_ready", {
-              dataset: pass1Dataset,
-              meta: {
-                source: info.model === "local-demo" ? "demo-fallback" : "gemini",
-                cached: false,
-                grounded: info.grounded,
-                latencyMs: Date.now() - startedAt,
-                model: info.model,
-                quota: gate.status,
-              },
-            } satisfies CompareResponse);
-            send("stage", {
-              stage: "auditing",
-              label:
-                "Tahap 2/2 · Otti lagi bedah klaim iklan & cek jebakannya...",
-            });
-          },
+      try {
+        send("stage", {
+          stage: "researching",
+          label:
+            normalizedData.openUrls?.length
+              ? "Tahap 1/2 · Otti lagi baca halaman link & cek harga pasar Indo..."
+              : "Tahap 1/2 · Otti lagi riset harga real & keluhan 3–6 bulan...",
+        });
+
+        const generated = await generateComparisonTwoPassWithGemini(
+          normalizedData,
+          {
+            onFactsReady: (pass1Dataset, info) => {
+              factsDelivered = true;
+              send("facts_ready", {
+                dataset: pass1Dataset,
+                meta: {
+                  source: info.model === "local-demo" ? "demo-fallback" : "gemini",
+                  cached: false,
+                  grounded: info.grounded,
+                  latencyMs: Date.now() - startedAt,
+                  model: info.model,
+                  quota: gate.status,
+                },
+              } satisfies CompareResponse);
+              send("stage", {
+                stage: "auditing",
+                label:
+                  "Tahap 2/2 · Otti lagi bedah klaim iklan & cek jebakannya...",
+              });
+            },
+          }
+        );
+
+        if (generated.source === "gemini") {
+          await setCachedComparison(cacheKey, generated.dataset);
         }
-      );
 
-      if (generated.source === "gemini") {
-        await setCachedComparison(cacheKey, generated.dataset);
+        send("audit_ready", {
+          dataset: generated.dataset,
+          meta: {
+            source: generated.source,
+            cached: false,
+            grounded: generated.grounded,
+            latencyMs: Date.now() - startedAt,
+            model: generated.model,
+            quota: gate.status,
+          },
+        } satisfies CompareResponse);
+      } catch (err) {
+        console.error("[CekDulu] /api/compare/stream Pass 1 error:", err);
+        const nextQuota = factsDelivered
+          ? gate.status
+          : await refundIpQuota(gate.ipCounterKey, ip, vipCode);
+        send("error", {
+          status: 500,
+          error:
+            "Lagi ada gangguan pas baca produknya (kuota kamu gak terpotong). Coba ulang sebentar lagi atau pastiin minimal ada 2 produk ya.",
+          quota: nextQuota,
+        });
       }
-
-      send("audit_ready", {
-        dataset: generated.dataset,
-        meta: {
-          source: generated.source,
-          cached: false,
-          grounded: generated.grounded,
-          latencyMs: Date.now() - startedAt,
-          model: generated.model,
-          quota: gate.status,
-        },
-      } satisfies CompareResponse);
     });
   } catch (err) {
     console.error("[CekDulu] /api/compare/stream pre-stream error:", err);

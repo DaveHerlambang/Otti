@@ -246,6 +246,36 @@ async function incrementCounter(docId: string): Promise<number> {
   return next;
 }
 
+async function decrementCounter(docId: string): Promise<number> {
+  const db = getFirestore();
+  if (db) {
+    try {
+      const ref = db.collection("rate_limits").doc(docId);
+      const next = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const current = snap.exists ? Number(snap.data()?.count ?? 0) : 0;
+        const clamped = Math.max(0, current - 1);
+        tx.set(
+          ref,
+          {
+            count: clamped,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        return clamped;
+      });
+      return next;
+    } catch (err) {
+      console.warn("[Otti] Firestore counter decrement error:", err);
+    }
+  }
+
+  const next = Math.max(0, (memoryCounters.get(docId) ?? 0) - 1);
+  memoryCounters.set(docId, next);
+  return next;
+}
+
 export async function getQuotaStatus(
   ip: string,
   vipCode?: string | null
@@ -273,7 +303,12 @@ export async function getQuotaStatus(
 export async function checkAndConsumeQuota(
   ip: string,
   vipCode?: string | null
-): Promise<{ allowed: boolean; reason?: "ip_limit" | "global_limit"; status: QuotaStatus }> {
+): Promise<{
+  allowed: boolean;
+  reason?: "ip_limit" | "global_limit";
+  status: QuotaStatus;
+  ipCounterKey?: string;
+}> {
   const current = await getQuotaStatus(ip, vipCode);
   if (current.isVip) {
     return { allowed: true, status: current };
@@ -298,6 +333,7 @@ export async function checkAndConsumeQuota(
 
   return {
     allowed: true,
+    ipCounterKey: ipKey,
     status: {
       remaining: Math.max(0, DAILY_IP_LIMIT - newIpUsed),
       limit: DAILY_IP_LIMIT,
@@ -307,6 +343,23 @@ export async function checkAndConsumeQuota(
       storageBackend: getStorageBackend(),
     },
   };
+}
+
+/**
+ * Refunds 1 per-IP compare quota slot when AI generation fails before returning
+ * usable results. Leaves the global daily counter untouched to preserve cost guardrails.
+ * Never decrements for VIP users or below zero, and uses the exact WIB-dated key
+ * captured at consumption time.
+ */
+export async function refundIpQuota(
+  ipCounterKey: string | undefined,
+  ip: string,
+  vipCode?: string | null
+): Promise<QuotaStatus> {
+  if (ipCounterKey && !isValidVipCode(vipCode)) {
+    await decrementCounter(ipCounterKey);
+  }
+  return getQuotaStatus(ip, vipCode);
 }
 
 export async function checkAndConsumeRecommendQuota(

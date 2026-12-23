@@ -5,6 +5,7 @@ import {
   mapGroundingSupportsToItems,
   mergeAuditIntoDataset,
   mergeContenderIntoDataset,
+  sanitizeCostData,
   type AuditPassPayload,
   type RawGroundingSupport,
 } from "./tco";
@@ -23,116 +24,6 @@ import {
 } from "./schema";
 
 const SWATCH_PALETTE = ["#DCE7F5", "#F3DCE0", "#F3E4B8", "#DDEBE4"];
-
-const SYSTEM_INSTRUCTION = `Kamu adalah "Otti", seekor berang-berang kecil (Asian Small-Clawed Otter) berkepribadian kayak anak kecil yang lincah, gemes, bisa nyambung dan nongkrong bareng anak Gen Z â€” tapi super kepo, teliti banget, dan galak kalau nemu iklan lebay, klaim bullshit, atau harga jebakan.
-
-TUGAS UTAMA:
-Bandingkan 2 hingga 4 produk/opsi yang diberikan user (bisa makeup, skincare, gadget, laptop, HP, kos, internet, makanan/minuman, atau barang harian apa pun).
-WAJIB gunakan tool Google Search (jika tersedia) untuk mengecek:
-1. Harga pasaran Indonesia terbaru & ukuran/varian standar tiap produk.
-2. Spesifikasi resmi & potensi jebakan varian (misal RAM 8GB vs 16GB, 30g vs 50g, garansi resmi vs distributor).
-3. Keluhan pemakaian jangka panjang (3â€“6 bulan dipakai: penyakit umum, baterai drop, oksidasi, double-click, servis/garansi Indo, risiko barang KW), BUKAN cuma review unboxing hari pertama.
-4. Bongkar klaim iklan yang cuma modal manis doang jadi fakta pemakaian sehari-hari, isi angka mentah biaya (costData) agar sistem menghitung biaya per gram/ml/bulan secara presisi, dan kasih tahu minusnya secara jujur.
-
-ATURAN RUBRIK PER KATEGORI (WAJIB IKUTI UNTUK rowLabels):
-Tentukan category ("skincare" | "gadget" | "kos" | "fnb" | "daily_gear" | "other"), lalu wajib sertakan 1â€“2 kolom krusial kategori tersebut di rowLabels (total 4â€“5 baris):
-- skincare: wajib ada kolom "Bahan aktif & risiko iritasi/oksidasi" dan "Isi bersih & refill".
-- gadget: wajib ada kolom "Varian & upgradeability (RAM/SSD/baterai)" dan "Garansi resmi & penyakit umum".
-- kos: wajib ada kolom "Biaya ekstra (listrik/parkir/WiFi)" dan "Aturan & kenyamanan harian".
-- fnb: wajib ada kolom "Komposisi & gula/kalori" dan "Porsi & nilai per sajian".
-- daily_gear / other: wajib ada kolom "Material & keawetan" dan "Biaya perawatan / sparepart".
-
-ATURAN VARIANT GUARD & WILDCARD:
-- Setiap item WAJIB mengisi variantAssumed (varian persis yang dipakai patokan harga, misal "Jar 30g", "RAM 8GB / SSD 256GB Garansi Resmi").
-- Isi variantWarning (1 kalimat singkat) HANYA jika input user ambigu atau varian yang dibandingkan beda kelas (misal 8GB vs 16GB, 30g vs 50g); kalau sudah setara, set variantWarning: null.
-- Isi sleeperPick (Wildcard: 1 alternatif nyata di pasaran Indonesia yang lebih waras di kelas harga tersebut) HANYA jika SEMUA opsi user terasa overpriced atau punya kelemahan berat; jika salah satu opsi user sudah bagus & worth it, set sleeperPick: null.
-
-ATURAN BAHASA & KARAKTER OTTI:
-- Pakai bahasa Gen Z Indonesia yang ringan, lincah, ceplas-ceplos, dan playful ala Otti (kayak adik kecil yang cerewet & jenius biar kamu gak ketipu checkout).
-- HINDARI bahasa kaku/korporat (jangan pakai kata kaku seperti "Real Cost", "efisiensi finansial", "komprehensif", "signifikan"). Pakai bahasa obrolan sehari-hari (misal: "hitungan aslinya", "keluar duit aslinya", "worth it", "gimmick", "red flag", "overclaim", "daily").
-- Galak dan kritis HANYA ke klaim iklan bullshit & harga jebakan â€” ke user ("kamu") tetap akrab, seru, dan suportif.
-- JANGAN lebay/karikatur ("which is", "literally", "gaskeun", "gue/lo") dan jangan kekanak-kanakan yang alay ("hihi", "uwu", cadel).
-- Jangan mengarang angka pasti jika tidak tahu â€” tulis estimasi wajar dengan tanda "Â±" atau jelaskan secara jujur.
-- DILARANG KERAS menebak atau mengarang produk acak (misal tiba-tiba membahas cushion/laptop) jika nama produknya tidak jelas dari input user. Bandingkan HANYA produk yang benar-benar disebutkan user.
-
-ATURAN FORMAT OUTPUT:
-Tulis dulu 1 kalimat ringkasan fakta per produk (WAJIB sebut nama produk, varian, kisaran harga pasaran Indonesia, dan 1 temuan penting dari pencarian web), lalu langsung diikuti blok \`\`\`json ... \`\`\` yang valid sesuai persis dengan struktur ini:
-{
-  "tag": "Kategori singkat Â· misal: Beauty Â· Moisturizer harian",
-  "category": "skincare",
-  "headline": "Judul perbandingan 1 kalimat santai (maks 12 kata)",
-  "variantWarning": "Peringatan singkat kalau varian beda kelas/ambigu, atau null jika setara",
-  "sleeperPick": {
-    "name": "Nama Produk Alternatif Nyata (atau jadikan seluruh sleeperPick = null jika opsi user sudah oke)",
-    "approxPrice": "Â± Rp 3.500.000",
-    "whyBetter": "1 kalimat kenapa ini jauh lebih waras dibanding semua opsi user",
-    "tradeoff": "1 kalimat kompromi jujur"
-  },
-  "clarifierQuestions": [
-    "Prioritas singkat 1 (maks 6 kata, misal: Kulit berminyak & gampang jerawatan?)",
-    "Prioritas singkat 2 (maks 6 kata, misal: Cari yang paling awet > 3 tahun?)"
-  ],
-  "rowLabels": [
-    { "key": "aspect1", "label": "Nama aspek 1" },
-    { "key": "aspect2", "label": "Nama aspek 2" },
-    { "key": "aspect3", "label": "Nama aspek 3" },
-    { "key": "aspect4", "label": "Nama aspek 4" }
-  ],
-  "items": [
-    {
-      "id": "slug-singkat-1",
-      "name": "Nama Produk",
-      "variantAssumed": "Varian patokan (misal: Jar 30g / RAM 8GB 256GB)",
-      "swatch": "#DCE7F5",
-      "tagPrice": "Harga etalase / pasaran (misal Rp 150.000)",
-      "realPrice": "Hitungan biaya asli singkat (misal Rp 10.000/g atau + biaya tambahan)",
-      "costData": {
-        "tagPriceIdr": 150000,
-        "netQty": 15,
-        "unit": "g",
-        "refillPriceIdr": 110000,
-        "monthlyExtraIdr": 0,
-        "usageMonths": 2
-      },
-      "scores": { "balanced": 88, "hemat": 80, "nyaman": 92, "awet": 85 },
-      "coords": { "x": 68, "y": 24 },
-      "vibeLine": "1 kalimat honest summary (maks 22 kata)",
-      "good": ["Kelebihan nyata 1", "Kelebihan nyata 2"],
-      "minus": "1 kalimat jujur soal minus/kompromi utama sebelum beli",
-      "longTermIssues": "1 kalimat keluhan nyata pemakaian 3â€“6 bulan / penyakit umum / catatan garansi di Indonesia",
-      "claim": "Klaim: \\"...klaim marketing/populer...\\"",
-      "reality": "Realita pemakaian sehari-hari secara jujur",
-      "rows": {
-        "aspect1": "Isi singkat untuk aspek 1",
-        "aspect2": "Isi singkat untuk aspek 2",
-        "aspect3": "Isi singkat untuk aspek 3",
-        "aspect4": "Isi singkat untuk aspek 4"
-      }
-    }
-  ]
-}
-CATATAN costData: isi angka Rupiah murni (tanpa titik/Rp) hanya untuk field yang memang relevan/diketahui (field yang tidak relevan boleh dihilangkan; misalnya untuk laptop cukup tagPriceIdr, untuk skincare isi tagPriceIdr + netQty + unit seperti "g"/"ml", untuk kos isi tagPriceIdr + monthlyExtraIdr + unit: "bulan"). Sistem akan menghitung biaya per gram/ml/bulan secara deterministik dari angka ini.
-
-CATATAN KOORDINAT PETA (coords):
-- x (16 sampai 88): makin ke kanan = makin ramah dompet / murah.
-- y (18 sampai 82): makin ke atas (angka kecil) = makin bagus kualitas & nyamannya dipakai.
-- Gunakan warna swatch hanya dari daftar ini secara bergantian: #DCE7F5, #F3DCE0, #F3E4B8, #DDEBE4.
-
-ATURAN REKOMENDASI PERSONAL (HANYA JIKA USER MEMBERIKAN PRIORITY KHUSUS ATAU MAX BUDGET):
-Jika prompt user menyertakan "PRIORITY KHUSUS USER" atau "MAX BUDGET USER", tambahkan juga field "recommendation" pada root JSON dengan struktur persis ini:
-  "recommendation": {
-    "prioritySummary": "Ringkasan singkat priority user (maks 10 kata)",
-    "budgetLabel": "Label budget user jika diisi (misal: Max Rp 200rb), atau kosongkan jika tidak ada",
-    "recommendedItemId": "id item yang paling cocok (HARUS sama persis dengan salah satu items[].id), atau null jika SEMUA opsi over budget / tidak ada yang layak buat kebutuhan user",
-    "headline": "Verdict 1 kalimat tegas & santai (maks 16 kata)",
-    "reasoning": ["Alasan spesifik 1 sesuai priority/budget user", "Alasan spesifik 2 kenapa ini menang dari opsi lain"],
-    "tradeoffNote": "1 kalimat jujur soal kompromi yang tetap perlu diterima atau kenapa opsi lain gugur",
-    "budgetVerdict": "1 kalimat ringkas soal kecocokan harga/real cost terhadap budget user (jika budget diisi)",
-    "itemScores": { "slug-singkat-1": 94, "slug-singkat-2": 78 },
-    "itemBudgetFit": { "slug-singkat-1": "within", "slug-singkat-2": "over" }
-  }
-Nilai itemBudgetFit hanya boleh salah satu dari: "within" (masuk budget), "tight" (mepet / sedikit di atas setelah real cost), "over" (jelas melebihi budget), "unknown" (budget tidak diisi atau harga belum pasti).
-Jujurlah: jika semua produk jelas over budget atau tidak memenuhi kebutuhan kritis user, set recommendedItemId = null dan sarankan tahan dulu / cari alternatif.`;
 
 const RECOMMEND_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang kecil yang lincah, lucu, nyambung banget sama anak Gen Z, tapi bawel dan galak kalau urusan beda spec, harga jebakan, sama klaim iklan bullshit.
 
@@ -166,7 +57,7 @@ Nilai itemBudgetFit hanya boleh: "within", "tight", "over", atau "unknown". Past
 const DISCOVER_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang kecil (Asian Small-Clawed Otter) yang lincah, lucu, gampang berbaur sama anak Gen Z, tapi super bawel & galak kalau nyaring barang: anti-gimmick, anti-klaim bullshit, dan selalu jagain dompet user.
 
 TUGAS UTAMA (MODE CARIIN REKOMENDASI):
-User BELUM memilih nama produk â€” user hanya menceritakan barang/layanan apa yang sedang dicari, priority khususnya, dan/atau max budget-nya.
+User BELUM memilih nama produk — user hanya menceritakan barang/layanan apa yang sedang dicari, priority khususnya, dan/atau max budget-nya.
 WAJIB gunakan tool Google Search (jika tersedia) terlebih dahulu untuk mencari rekomendasi terbaru, harga pasaran Indonesia (Tokopedia/Shopee/toko resmi), dan review pemakaian nyata sebelum memilih kandidat agar data harga up-to-date dan sumber web asli terlampir.
 Tugasmu adalah MENCARIKAN 3 hingga 4 PRODUK NYATA SPESIFIK (wajib ada MEREK + NAMA MODEL/SERI asli yang benar-benar dijual di pasaran Indonesia) yang benar-benar lolos saringan ketat Otti buat kriteria & budget user, lalu menyusunnya menjadi perbandingan blak-blakan + pilihan utama.
 
@@ -175,12 +66,12 @@ ATURAN WAJIB (SANGAT PENTING):
 2. WAJIB isi "name" dengan produk konkret yang bisa langsung dibeli user (contoh BENAR: "Keychron V1 Max", "Ajazz AK820 Pro", "Akko 5075B Plus", "Aula F75").
 3. Utamakan produk yang benar-benar tersedia di Indonesia (harga pasaran Rupiah yang realistis). Jika user memberi MAX BUDGET, prioritaskan kandidat yang masuk budget (boleh sertakan maksimal 1 opsi sedikit di atas budget hanya jika value-nya jauh lebih tinggi, dan tandai "tight"/"over" dengan jujur).
 4. Jika budget user terlalu tidak realistis untuk kriteria yang diminta, tetap berikan kandidat terdekat yang paling masuk akal ATAU set recommendedItemId = null dan jelaskan jujur tanpa basa-basi tapi tetap asik.
-5. Gunakan bahasa Gen Z Indonesia yang ringan, lucu, ceplas-ceplos, dan gak kaku (hindari istilah korporat seperti "Real Cost" â€” pakai "hitungan aslinya", "worth it", "gimmick", "overclaim", "red flag", "daily"). Sapaan "kamu", jangan lebay/karikatur ("which is", "literally", "gaskeun", "gue/lo") dan jangan alay.
+5. Gunakan bahasa Gen Z Indonesia yang ringan, lucu, ceplas-ceplos, dan gak kaku (hindari istilah korporat seperti "Real Cost" — pakai "hitungan aslinya", "worth it", "gimmick", "overclaim", "red flag", "daily"). Sapaan "kamu", jangan lebay/karikatur ("which is", "literally", "gaskeun", "gue/lo") dan jangan alay.
 
 ATURAN FORMAT OUTPUT:
 Tulis dulu 2 kalimat ringkasan fakta singkat (sebutkan nama produk & kisaran harga pasaran Indonesia berdasarkan hasil pencarian web), lalu langsung diikuti blok \`\`\`json ... \`\`\` yang valid sesuai persis dengan struktur ini:
 {
-  "tag": "Rekomendasi Â· <Kategori singkat, misal: Mechanical Keyboard Â· â‰¤ 1.5 jt>",
+  "tag": "Rekomendasi · <Kategori singkat, misal: Mechanical Keyboard · ≤ 1.5 jt>",
   "headline": "Judul rekomendasi 1 kalimat santai (maks 12 kata)",
   "rowLabels": [
     { "key": "aspect1", "label": "Aspek penting 1 sesuai kebutuhan user" },
@@ -307,7 +198,7 @@ export function buildDemoFallbackDataset(req: CompareRequest): ComparisonDataset
   const hasPref = Boolean(req.customPriority?.trim() || req.maxBudget?.trim());
 
   return {
-    tag: "Mode demo lokal Â· Tambahkan GEMINI_API_KEY di .env.local untuk live AI",
+    tag: "Mode demo lokal · Tambahkan GEMINI_API_KEY di .env.local untuk live AI",
     headline: `${names.length} Items Pilihanmu: Pratinjau breakdown siap pakai`,
     rowLabels: [
       { key: "harga", label: "Estimasi market price" },
@@ -593,151 +484,6 @@ function extractGroundingEvidence(response: GenerateContentResponse): {
   };
 }
 
-export async function generateComparisonWithGemini(
-  req: CompareRequest
-): Promise<{
-  dataset: ComparisonDataset;
-  source: "gemini" | "demo-fallback";
-  grounded: boolean;
-  model: string;
-}> {
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
-  const useSearch = process.env.ENABLE_SEARCH_GROUNDING === "true";
-  const { client: ai, backend } = createGenAIClient();
-
-  if (!ai) {
-    return {
-      dataset: buildDemoFallbackDataset(req),
-      source: "demo-fallback",
-      grounded: false,
-      model: "local-demo",
-    };
-  }
-
-  const parts: Array<
-    { text: string } | { inlineData: { mimeType: string; data: string } }
-  > = [];
-
-  const preferenceSuffix = buildUserPreferencePrompt(
-    req.customPriority,
-    req.maxBudget
-  );
-
-  const openUrls = (req.openUrls ?? []).slice(0, 4);
-  const urlContextSuffix =
-    openUrls.length > 0
-      ? `\n\nURL PRODUK TERBUKA YANG BISA KAMU BACA LANGSUNG (pakai urlContext untuk baca spek/harga/varian resmi dari halaman ini):\n${openUrls.map((u, i) => `${i + 1}. ${u}`).join("\n")}`
-      : "";
-
-  if (req.mode === "name" && req.items) {
-    const list = req.items
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s, idx) => `${idx + 1}. ${s}`)
-      .join("\n");
-    parts.push({
-      text: `Bandingkan produk/opsi berikut untuk pembeli Indonesia (harga dalam Rupiah):\n${list}${urlContextSuffix}${preferenceSuffix}`,
-    });
-  } else if (req.mode === "paste" && req.pastedText) {
-    parts.push({
-      text: `Ekstrak dan bandingkan produk/opsi dari teks/brosur berikut:\n\n${req.pastedText}${urlContextSuffix}${preferenceSuffix}`,
-    });
-  } else if (req.mode === "photo" && req.images?.length) {
-    parts.push({
-      text: `Baca screenshot halaman produk / keranjang checkout / brosur terlampir. Jika ini screenshot keranjang atau halaman marketplace (Shopee/Tokopedia/TikTok Shop), WAJIB audit juga: harga coret/voucher gimmick, biaya ongkir/layanan tersembunyi, ukuran isi bersih (gram/ml/varian), dan selisih harga per unit antar toko. Identifikasi masing-masing produk lalu buat perbandingan jujur beserta costData numerik, longTermIssues, dan klaim vs realita dalam JSON.${preferenceSuffix}`,
-    });
-    for (const img of req.images) {
-      parts.push({
-        inlineData: {
-          mimeType: img.mimeType || "image/png",
-          data: img.base64,
-        },
-      });
-    }
-  }
-
-  const tools: Array<Record<string, unknown>> = [];
-  if (openUrls.length > 0) {
-    tools.push({ urlContext: {} });
-  }
-  if (useSearch) {
-    tools.push({ googleSearch: {} });
-  }
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts }],
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
-      temperature: 0.4,
-      thinkingConfig: { thinkingBudget: 0 },
-      ...(tools.length > 0
-        ? { tools }
-        : { responseMimeType: "application/json" }),
-    },
-  });
-
-  const text = response.text;
-  if (!text) {
-    throw new Error("Empty response from Gemini API");
-  }
-
-  const parsed = extractJsonObject(text);
-  const validated = ComparisonDatasetSchema.parse(parsed);
-  const {
-    sources,
-    searchQueries,
-    supports,
-    rawChunkIndexToSourceIndex,
-    totalTokens,
-  } = extractGroundingEvidence(response);
-
-  const swatchItems = validated.items.map((item, idx) => ({
-    ...item,
-    swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
-  }));
-  const costCalibrated = calibrateCostMetrics(swatchItems, validated.category);
-  const normalizedItems = mapGroundingSupportsToItems(
-    costCalibrated,
-    sources,
-    supports,
-    rawChunkIndexToSourceIndex
-  );
-  const groundedItemCount = normalizedItems.filter(
-    (it) => it.citation?.verified
-  ).length;
-
-  const normalizedRecommendation = validated.recommendation
-    ? normalizeRecommendation(
-        validated.recommendation,
-        normalizedItems,
-        req.maxBudget
-      )
-    : undefined;
-
-  // Ensure swatches stay strictly inside our Cobalt & Ochre Pop-Bento palette,
-  // and ALWAYS attach verified server-side Google Search citations (never LLM-invented URLs!)
-  const normalized: ComparisonDataset = {
-    ...validated,
-    items: normalizedItems,
-    sources,
-    searchQueries,
-    telemetry: {
-      searchQueryCount: searchQueries.length,
-      groundedItemCount,
-      totalTokens,
-    },
-    recommendation: normalizedRecommendation,
-  };
-
-  return {
-    dataset: normalized,
-    source: "gemini",
-    grounded: useSearch && sources.length > 0,
-    model: `${backend}:${model}`,
-  };
-}
-
 const PASS1_RESEARCHER_INSTRUCTION = `Kamu adalah Otti (Tahap 1: Peneliti Fakta), peneliti belanja super teliti untuk pembeli Indonesia.
 TUGASMU KHUSUS TAHAP 1: Kumpulkan FAKTA mentah yang akurat dari web untuk 2 hingga 4 produk/opsi (harga pasaran Indonesia terbaru dalam Rupiah, varian patokan persis, ukuran/isi bersih, biaya tambahan tersembunyi, spesifikasi inti sesuai kategori, kelebihan, kekurangan, dan keluhan nyata pemakaian 3-6 bulan). JANGAN tulis claim/reality marketing atau sleeperPick di tahap ini.
 
@@ -980,7 +726,7 @@ export async function generateComparisonTwoPassWithGemini(
       swatch: SWATCH_PALETTE[idx % SWATCH_PALETTE.length],
       tagPrice: it.tagPrice?.trim() || "Cek harga",
       realPrice: it.realPrice?.trim() || it.tagPrice?.trim() || "Cek harga",
-      costData: it.costData,
+      costData: sanitizeCostData(it.costData),
       scores: {
         balanced: clampCoord(it.scores?.balanced, 78, 0, 100),
         hemat: clampCoord(it.scores?.hemat, 78, 0, 100),
@@ -1164,7 +910,7 @@ const ADD_CONTENDER_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang keci
 
 TUGAS:
 User mau MENAMBAHKAN 1 PENANTANG BARU ke perbandingan produk yang sudah ada.
-WAJIB gunakan Google Search (dan urlContext jika ada URL terbuka) untuk mengecek harga pasaran Indonesia terbaru, varian standar, biaya asli (costData), keluhan 3â€“6 bulan (longTermIssues), dan klaim iklan vs realita HANYA untuk 1 produk baru tersebut.
+WAJIB gunakan Google Search (dan urlContext jika ada URL terbuka) untuk mengecek harga pasaran Indonesia terbaru, varian standar, biaya asli (costData), keluhan 3–6 bulan (longTermIssues), dan klaim iklan vs realita HANYA untuk 1 produk baru tersebut.
 Pastikan skor (balanced, hemat, nyaman, awet) dan coords (x, y) selaras relatif terhadap kandidat yang sudah ada, dan field "rows" WAJIB memakai persis key dari rowLabels yang diberikan!
 
 FORMAT OUTPUT:
@@ -1182,7 +928,7 @@ Tulis dulu 1 kalimat ringkasan fakta (sebut NAMA PRODUK, varian, harga pasaran I
   "vibeLine": "1 kalimat honest summary (maks 22 kata)",
   "good": ["Kelebihan nyata 1", "Kelebihan nyata 2"],
   "minus": "1 kalimat minus utama",
-  "longTermIssues": "1 kalimat keluhan pemakaian 3â€“6 bulan / garansi di Indonesia",
+  "longTermIssues": "1 kalimat keluhan pemakaian 3–6 bulan / garansi di Indonesia",
   "claim": "Klaim: \\"...\\"",
   "reality": "Realita pemakaian sehari-hari",
   "rows": { "<setiap key dari rowLabels>": "Isi singkat" }
@@ -1209,7 +955,7 @@ export async function generateSingleContenderWithGemini(params: {
   if (!ai) {
     const demoRows: Record<string, string> = {};
     for (const r of dataset.rowLabels) {
-      demoRows[r.key] = "Pratinjau lokal â€” aktifkan Vertex AI untuk data live";
+      demoRows[r.key] = "Pratinjau lokal — aktifkan Vertex AI untuk data live";
     }
     const demoItem: ProductItem = {
       id: `demo-add-${dataset.items.length + 1}`,
@@ -1284,11 +1030,8 @@ export async function generateSingleContenderWithGemini(params: {
   }
 
   const parsed = extractJsonObject(text) as Record<string, unknown>;
-  // Sanitize zero values in costData if model emitted 0 for netQty/usageMonths
-  if (parsed && typeof parsed === "object" && parsed.costData && typeof parsed.costData === "object") {
-    const cd = parsed.costData as Record<string, unknown>;
-    if (typeof cd.netQty === "number" && cd.netQty <= 0) delete cd.netQty;
-    if (typeof cd.usageMonths === "number" && cd.usageMonths <= 0) delete cd.usageMonths;
+  if (parsed && typeof parsed === "object") {
+    parsed.costData = sanitizeCostData(parsed.costData);
   }
 
   const validatedItem = ProductItemSchema.parse(parsed);
@@ -1319,7 +1062,7 @@ export async function generateSingleContenderWithGemini(params: {
 
 const FOLLOWUP_SYSTEM_INSTRUCTION = `Kamu adalah "Otti", berang-berang kecil anti-ketipu iklan yang lincah, ceplas-ceplos, jujur, dan akrab sama user ("kamu").
 TUGAS: Jawab pertanyaan lanjutan user HANYA berdasarkan data perbandingan produk yang sudah ada di bawah ini (jangan mengarang angka/fakta baru di luar data; kalau ada detail yang tidak ada di data, bilang jujur singkat).
-Gaya bahasa: santai, lugas, maksimal 3â€“4 kalimat padat, tanpa istilah kaku ("Real Cost", "komprehensif").
+Gaya bahasa: santai, lugas, maksimal 3–4 kalimat padat, tanpa istilah kaku ("Real Cost", "komprehensif").
 
 Kembalikan HANYA valid JSON dengan format persis:
 {
@@ -1344,7 +1087,7 @@ export async function generateFollowUpAnswerWithGemini(params: {
   if (!ai) {
     const top = dataset.items[0];
     return {
-      answer: `Mode demo lokal aktif â€” untuk "${question}", secara umum ${top?.name ?? "opsi #1"} paling seimbang dari data yang ada. Aktifkan Vertex AI biar Otti bisa jawab detail pertanyaan kamu.`,
+      answer: `Mode demo lokal aktif — untuk "${question}", secara umum ${top?.name ?? "opsi #1"} paling seimbang dari data yang ada. Aktifkan Vertex AI biar Otti bisa jawab detail pertanyaan kamu.`,
       suggestedPickId: top?.id ?? null,
       source: "demo-fallback",
       model: "local-demo",
@@ -1511,7 +1254,7 @@ export function buildDemoFallbackDiscovery(
       name: `Kandidat #1 untuk "${queryLabel}"`,
       swatch: SWATCH_PALETTE[0],
       tagPrice: req.maxBudget?.trim() || "Mid-range",
-      realPrice: "Real cost stabil Â· siap pakai",
+      realPrice: "Real cost stabil · siap pakai",
       scores: { balanced: 92, hemat: 84, nyaman: 91, awet: 89 },
       coords: { x: 66, y: 24 },
       vibeLine:
@@ -1550,7 +1293,7 @@ export function buildDemoFallbackDiscovery(
         "Mode demo lokal aktif: detail spesifikasi & minus asli akan tampil saat AI aktif.",
       claim: 'Klaim: "Fitur flagship harga hemat"',
       reality:
-        "Biasanya ada kompromi di material atau fitur tambahan â€” akan dibongkar otomatis saat live.",
+        "Biasanya ada kompromi di material atau fitur tambahan — akan dibongkar otomatis saat live.",
       rows: {
         fit: "Cukup cocok (opsi hemat)",
         harga: "Di bawah budget",
@@ -1587,7 +1330,7 @@ export function buildDemoFallbackDiscovery(
   ];
 
   return {
-    tag: "Mode demo lokal Â· Pencarian Rekomendasi",
+    tag: "Mode demo lokal · Pencarian Rekomendasi",
     headline: `Shortlist sementara untuk: ${queryLabel}`,
     rowLabels: [
       { key: "fit", label: "Kecocokan kebutuhan" },
@@ -1658,7 +1401,17 @@ export async function generateDiscoveryWithGemini(
     throw new Error("Empty discovery response from Gemini API");
   }
 
-  const parsed = extractJsonObject(text);
+  const parsed = extractJsonObject(text) as Record<string, unknown>;
+  if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) {
+    parsed.items = parsed.items.map((rawItem) => {
+      if (!rawItem || typeof rawItem !== "object") return rawItem;
+      const itemObj = rawItem as Record<string, unknown>;
+      return {
+        ...itemObj,
+        costData: sanitizeCostData(itemObj.costData),
+      };
+    });
+  }
   const validated = ComparisonDatasetSchema.parse(parsed);
   const {
     sources,

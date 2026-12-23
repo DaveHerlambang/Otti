@@ -83,7 +83,11 @@ const DEFAULT_QUOTA: QuotaStatus = {
   storageBackend: "memory",
 };
 
-function readFileAsBase64(file: File): Promise<UploadedImage> {
+const MAX_IMAGE_DIM = 1600;
+const JPEG_QUALITY = 0.82;
+const MAX_TOTAL_BASE64_BYTES = 3_800_000; // safely below Vercel's 4.5 MB body cap
+
+function readRawFileAsBase64(file: File): Promise<UploadedImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -98,6 +102,65 @@ function readFileAsBase64(file: File): Promise<UploadedImage> {
     reader.onerror = () => reject(new Error("Gagal membaca file gambar"));
     reader.readAsDataURL(file);
   });
+}
+
+async function compressImageToBase64(file: File): Promise<UploadedImage> {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return readRawFileAsBase64(file);
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Gagal memuat gambar"));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      return readRawFileAsBase64(file);
+    }
+
+    const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(srcW, srcH));
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = dstW;
+    canvas.height = dstH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return readRawFileAsBase64(file);
+    }
+
+    // White backdrop avoids black transparent regions when converting PNG -> JPEG
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, dstW, dstH);
+    ctx.drawImage(img, 0, 0, dstW, dstH);
+
+    const dataUrl = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
+    const compressedBase64 = dataUrl.includes(",")
+      ? dataUrl.split(",")[1]
+      : dataUrl;
+
+    // Only adopt compressed JPEG if it actually saves space or image was resized
+    const rawFallback = await readRawFileAsBase64(file);
+    if (compressedBase64.length < rawFallback.base64.length || scale < 1) {
+      return {
+        name: file.name,
+        mimeType: "image/jpeg",
+        base64: compressedBase64,
+      };
+    }
+    return rawFallback;
+  } catch {
+    return readRawFileAsBase64(file);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function CekDuluApp() {
@@ -192,8 +255,19 @@ export function CekDuluApp() {
     input.value = "";
     if (!files.length) return;
     try {
-      const encoded = await Promise.all(files.map(readFileAsBase64));
-      setUploadedImages((prev) => [...prev, ...encoded].slice(0, 4));
+      const encoded = await Promise.all(files.map(compressImageToBase64));
+      const candidateList = [...uploadedImages, ...encoded].slice(0, 4);
+      const totalChars = candidateList.reduce(
+        (sum, img) => sum + img.base64.length,
+        0
+      );
+      if (totalChars > MAX_TOTAL_BASE64_BYTES) {
+        setErrorMsg(
+          "Total ukuran screenshot terlalu besar (> 3,8 MB). Hapus salah satu atau pakai gambar dengan resolusi lebih kecil ya."
+        );
+        return;
+      }
+      setUploadedImages(candidateList);
       setActivePreset(null);
       setErrorMsg(null);
     } catch {
@@ -247,13 +321,26 @@ export function CekDuluApp() {
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!res.ok || !contentType.includes("text/event-stream")) {
-        const json = (await res.json()) as CompareResponse & {
+        let json: (Partial<CompareResponse> & {
           error?: string;
           quota?: QuotaStatus;
-        };
+        }) = {};
+        if (contentType.includes("application/json")) {
+          try {
+            json = (await res.json()) as typeof json;
+          } catch {
+            // non-JSON body handled below
+          }
+        }
         if (json.quota) setQuota(json.quota);
         setStage("input");
-        setErrorMsg(json.error || "Gagal memproses perbandingan.");
+        if (res.status === 413) {
+          setErrorMsg(
+            "Ukuran gambar terlalu besar untuk server (maks ~4 MB total). Coba kurangi jumlah screenshot atau potong gambarnya dulu ya."
+          );
+        } else {
+          setErrorMsg(json.error || "Gagal memproses perbandingan.");
+        }
         if (res.status === 422) {
           triggerOttiReaction(
             "bs_alert",
@@ -341,6 +428,9 @@ export function CekDuluApp() {
             typeof parsed.error === "string"
               ? parsed.error
               : "Gagal memproses perbandingan.";
+          if (parsed.quota && typeof parsed.quota === "object") {
+            setQuota(parsed.quota as QuotaStatus);
+          }
           setIsAuditing(false);
           if (!receivedFacts) {
             setStage("input");

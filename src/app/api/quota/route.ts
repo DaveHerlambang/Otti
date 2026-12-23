@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           valid: false,
-          message: "Kodenya belum cocok nih. Coba cek lagi atau pakai BESTIE buat demo.",
+          message: "Kodenya belum cocok nih. Coba cek lagi ya.",
           quota: status,
         },
         { status: 400 }

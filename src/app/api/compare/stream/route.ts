@@ -8,6 +8,7 @@ import { hashImageBase64 } from "@/lib/image-hash";
 import { getClientIp } from "@/lib/ip";
 import { resolveItemInput, resolvePastedText } from "@/lib/link-resolver";
 import { PRESET_DATASETS } from "@/lib/presets";
+import { logRequest } from "@/lib/request-log";
 import { CompareRequestSchema, type CompareResponse } from "@/lib/schema";
 import {
   buildCacheKey,
@@ -45,7 +46,7 @@ function createSseResponse(
       try {
         await handler(send);
       } catch (err) {
-        console.error("[CekDulu] /api/compare/stream error:", err);
+        logRequest({ route: "stream", status: 500, ms: 0, error: err });
         send("error", {
           status: 500,
           error:
@@ -144,10 +145,13 @@ export async function POST(req: NextRequest) {
               } satisfies CompareResponse);
               return;
             } catch (recErr) {
-              console.warn(
-                "[CekDulu] Stream preset recommendation failed, returning base preset:",
-                recErr
-              );
+              logRequest({
+                route: "stream",
+                status: 200,
+                ms: Date.now() - startedAt,
+                source: "preset",
+                error: recErr,
+              });
             }
           }
         }
@@ -245,6 +249,14 @@ export async function POST(req: NextRequest) {
     const cachedDataset = await getCachedComparison(cacheKey);
     if (cachedDataset) {
       const quota = await getQuotaStatus(ip, vipCode);
+      logRequest({
+        route: "stream",
+        status: 200,
+        ms: Date.now() - startedAt,
+        source: "cache",
+        cacheHit: true,
+        dataset: cachedDataset,
+      });
       return createSseResponse(async (send) => {
         send("audit_ready", {
           dataset: cachedDataset,
@@ -314,6 +326,17 @@ export async function POST(req: NextRequest) {
           }
         );
 
+        logRequest({
+          route: "stream",
+          status: 200,
+          ms: Date.now() - startedAt,
+          source: generated.source,
+          cacheHit: false,
+          researchMs: generated.pass1Ms,
+          auditMs: generated.pass2Ms,
+          dataset: generated.dataset,
+        });
+
         // Shared by every visitor for 7 days, so never store an unfinished audit
         if (
           generated.source === "gemini" &&
@@ -334,11 +357,17 @@ export async function POST(req: NextRequest) {
           },
         } satisfies CompareResponse);
       } catch (err) {
-        console.error("[CekDulu] /api/compare/stream Pass 1 error:", err);
         const refund = factsDelivered
           ? { charged: true, status: gate.status }
           : await refundIpQuota(gate.ipCounterKey, ip, vipCode);
         const timedOut = err instanceof AiTimeoutError;
+        logRequest({
+          route: "stream",
+          status: timedOut ? 504 : 500,
+          ms: Date.now() - startedAt,
+          cacheHit: false,
+          error: err,
+        });
         const quotaNote = refund.charged ? "" : " (kuota kamu gak terpotong)";
         send("error", {
           status: timedOut ? 504 : 500,
@@ -350,7 +379,7 @@ export async function POST(req: NextRequest) {
       }
     });
   } catch (err) {
-    console.error("[CekDulu] /api/compare/stream pre-stream error:", err);
+    logRequest({ route: "stream", status: 500, ms: Date.now() - startedAt, error: err });
     return NextResponse.json(
       {
         error:

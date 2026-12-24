@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateDiscoveryWithGemini } from "@/lib/gemini";
 import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
+import { logRequest } from "@/lib/request-log";
 import { DiscoverRequestSchema, type CompareResponse } from "@/lib/schema";
 import {
   buildCacheKey,
@@ -50,6 +51,14 @@ export async function POST(req: NextRequest) {
 
     const cachedDataset = await getCachedComparison(cacheKey);
     if (cachedDataset) {
+      logRequest({
+        route: "discover",
+        status: 200,
+        ms: Date.now() - startedAt,
+        source: "cache",
+        cacheHit: true,
+        dataset: cachedDataset,
+      });
       const quota = await getQuotaStatus(ip, vipCode);
       const response: CompareResponse = {
         dataset: cachedDataset,
@@ -87,6 +96,14 @@ export async function POST(req: NextRequest) {
     // 3. Run Gemini + Live Google Search Discovery
     const generated = await generateDiscoveryWithGemini(data);
 
+    logRequest({
+      route: "discover",
+      status: 200,
+      ms: Date.now() - startedAt,
+      source: generated.source,
+      cacheHit: false,
+      dataset: generated.dataset,
+    });
     if (generated.source === "gemini") {
       await setCachedComparison(cacheKey, generated.dataset);
     }
@@ -104,11 +121,16 @@ export async function POST(req: NextRequest) {
     };
     return NextResponse.json(response);
   } catch (err) {
-    console.error("[CekDulu] /api/discover error:", err);
     const refund = quotaConsumed
       ? await refundIpQuota(consumedIpKey, ip, activeVipCode)
       : undefined;
     const timedOut = err instanceof AiTimeoutError;
+    logRequest({
+      route: "discover",
+      status: timedOut ? 504 : 500,
+      ms: Date.now() - startedAt,
+      error: err,
+    });
     const quotaNote =
       refund && !refund.charged ? " (kuota kamu gak terpotong)" : "";
     return NextResponse.json(

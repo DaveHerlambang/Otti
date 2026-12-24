@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { retryAuditWithGemini } from "@/lib/gemini";
 import { getClientIp } from "@/lib/ip";
+import { logRequest } from "@/lib/request-log";
 import { AuditRequestSchema } from "@/lib/schema";
 import { checkAndConsumeRecommendQuota } from "@/lib/storage";
 
@@ -11,6 +12,7 @@ export const maxDuration = 120;
  * never be written to the cache that other visitors read.
  */
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   try {
     const body: unknown = await req.json().catch(() => null);
     const parsed = AuditRequestSchema.safeParse(body);
@@ -35,9 +37,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ dataset: await retryAuditWithGemini(parsed.data) });
+    const dataset = await retryAuditWithGemini(parsed.data);
+    logRequest({
+      route: "audit",
+      status: 200,
+      ms: Date.now() - startedAt,
+      source: "gemini",
+      dataset,
+    });
+    return NextResponse.json({ dataset });
   } catch (err) {
-    console.error("[Otti] /api/compare/audit error:", err);
+    logRequest({ route: "audit", status: 502, ms: Date.now() - startedAt, error: err });
     return NextResponse.json(
       { error: "Auditnya masih gagal. Coba lagi beberapa saat lagi ya." },
       { status: 502 }

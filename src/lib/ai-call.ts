@@ -53,7 +53,8 @@ export async function callAi<T extends { text?: string }>(
       attempt === 1 &&
       limits.totalMs - (Date.now() - startedAt) > retryDelayMs + 1000;
     if (!canRetry) throw failure;
-    console.warn("[Otti] AI call failed, retrying once:", failure);
+    const { name, status } = failure as Error & { status?: number };
+    console.warn("[Otti] AI call failed, retrying once:", name, status ?? "");
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
 }

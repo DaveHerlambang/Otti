@@ -29,8 +29,9 @@ Online shopping decisions (skincare, makeup, mechanical keyboards, laptops, boar
 - **Two-Pass Agentic Compare + Progressive SSE Streaming (`/api/compare/stream`):**
   - **Pass 1 (Fact Researcher):** Runs **Gemini 3.5 Flash** on **Vertex AI** with **Google Search Grounding** (+ **`urlContext`** for open brand/store URLs) to stream product cards, specs, and prices before the audit finishes.
   - **Pass 2 (Cynical Auditor):** Audits marketing overclaims (`Bongkar`), 3–6 month failure modes, selective **`WILDCARD OTTI`** alternatives, and smart clarifier chips with **0 extra search queries**, hydrating the workspace in place. If the audit fails or misses a product, the UI says so and offers **`Coba audit lagi`** (`/api/compare/audit`), which repeats only this pass. Unfinished audits are never written to the shared cache.
-- **Deterministic Unit-Cost & TCO Math (`src/lib/tco.ts`):** Computes exact Rp/gram, Rp/ml, monthly total, and 12-month TCO deterministically in TypeScript (covered by `npm test`), locking `hemat` scores and Sweet Spot 2D Map `x` coordinates monotonically so arithmetic contradictions are impossible.
-- **Per-Item Source Links (`groundingSupports`):** Maps Vertex AI `groundingMetadata.groundingChunks` and `groundingSupports` onto individual items as **`Ada sumber [1] [2]`** vs **`Estimasi Otti`** badges, where every number opens its own source. A source counts only when the supporting sentence names that exact product (`src/lib/source-match.ts`), so an A55 article is not cited for an A35. The badge means a web page mentions the product, not that every number was checked.
+- **One Cost Definition (`src/lib/cost.ts`):** The real cost is the total spend over 12 months of normal use: first purchase, refills, monthly fees, and one-time fees. It is computed in TypeScript and shown under the shop price with its assumptions. When usage time is unknown, products are compared per unit; when the units differ, Otti says the costs cannot be compared yet instead of forcing a score. `hemat` scores and the Sweet Spot 2D Map `x` coordinates come from the same numbers.
+- **Budget Checked in Code (`src/lib/budget.ts`):** Reads budgets such as `200rb`, `1,5 jt`, or `Rp 1.500.000` and compares them with the first purchase (or the monthly total for rent). An AI pick that is over budget is replaced, and the UI shows by how much each product exceeds it.
+- **Price Proof (`src/lib/evidence.ts`):** A price gets **`Cek harganya di [1]`** only when a source-linked sentence names that exact product and states that price; otherwise it says **`Harga belum terverifikasi`**. Google returns the model's sentences linked to pages, not the page text, so the badge does not mean the page itself was read. Seller pages may support prices and specs, but not Otti's verdict on a claim. Every result shows the date it was checked, including cached ones.
 - **Bounded AI Calls (`src/lib/ai-call.ts`):** Every Gemini call has a time limit and at most one retry for temporary errors or empty replies. Timeouts return a clear message and refund the quota (refunds are capped).
 - **Interactive Follow-Up Loops:**
   - **`+ Tambah penantang` (`/api/compare/add`):** Append up to 4 contenders without re-querying existing items, preserving citation indices and recalibrating TCO.
@@ -40,7 +41,8 @@ Online shopping decisions (skincare, makeup, mechanical keyboards, laptops, boar
 - **Private PNG Report (`/api/card`):** `Simpan PNG` renders the full result for the person who ran it. Nothing is stored.
 - **Keyless Production Security & Billing Protection:**
   - **Vercel OIDC + GCP Workload Identity Federation** (`src/lib/gcp-auth.ts`) — zero static GCP JSON keys.
-  - **3-Layer Abuse Guard:** Zero-API-call viral presets, 7-day Firestore comparison cache (`cmp_v3_`), and per-IP + global daily rate limits with VIP Pass support.
+  - **3-Layer Abuse Guard:** Zero-API-call viral presets, 7-day Firestore comparison cache (`cmp_v4_`), and per-IP + global daily rate limits with VIP Pass support.
+- **Privacy-Safe Request Logs (`src/lib/request-log.ts`):** One JSON line per AI request with duration, search queries, tokens, audit status, cache hit, and error type. Never search text, user input, or IP addresses.
 - **Mobile-First Pop-Bento UI + Pixel Otti Mascot:**
   - True 2-column Left-vs-Right VS cards/tables on mobile (`390×844`, `0px` horizontal overflow), portaled Bottom Sheet Picker, Sweet Spot 2D Map, and an interactive 48-frame 64×64 pixel-art Otti desktop pet (`OttiPetOverlay.tsx`).
 
@@ -88,18 +90,25 @@ src/
 │   └── VipModal.tsx             # Quota Bento tiles & VIP Pass unlock modal
 └── lib/
     ├── ai-call.ts               # Time limit & single retry around Gemini calls
+    ├── budget.ts                # Budget parsing, budget status & final recommendation
+    ├── checked-at.ts            # "Dicek" date label
+    ├── cost.ts                  # 12-month cost, unit prices, hemat scores & map x
+    ├── evidence.ts              # Price proof & independent sources per product
     ├── gcp-auth.ts              # Keyless Vercel OIDC -> GCP WIF auth client
     ├── gemini.ts                # Two-Pass Researcher/Auditor, urlContext, grounding parser
     ├── link-resolver.ts         # Redirect & slug extractor + open URL & shortlink guard
     ├── presets.ts               # Curated zero-API-call demo datasets
+    ├── request-log.ts           # One structured log line per AI request
+    ├── rupiah.ts                # Rupiah formatting & amount parsing
     ├── schema.ts                # Zod v4 schemas
     ├── share-card.ts            # Share limits, cleaning, legacy links, prefill hash
     ├── source-match.ts          # Decides whether a source names the exact product
     ├── storage.ts               # Firestore + in-memory cache, shares, votes, rate limits
-    ├── tco.ts                   # Deterministic TCO engine & audit merge
+    ├── tco.ts                   # Item clean-up, audit merge & contender merge
     ├── version.ts               # Single-source APP_VERSION synced with package.json
     ├── ip.ts                    # Client IP extraction helper
     └── *.test.ts                # Node unit tests (`npm test`)
+evals/                           # 15 comparison cases against real prices (paid, run by hand)
 ```
 
 ---
@@ -131,6 +140,8 @@ src/
    npm run dev
    ```
    Open [http://localhost:3000](http://localhost:3000).
+
+GitHub Actions runs lint, tests, and the build on every pull request and push to `main` without calling the AI. To measure answer quality before changing a prompt or model, see [evals/README.md](./evals/README.md); those runs use paid Gemini calls.
 
 ---
 

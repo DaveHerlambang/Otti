@@ -3,6 +3,7 @@ import { generateSingleContenderWithGemini } from "@/lib/gemini";
 import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
 import { resolveItemInput } from "@/lib/link-resolver";
+import { logRequest } from "@/lib/request-log";
 import {
   AddContenderRequestSchema,
   type AddContenderResponse,
@@ -71,6 +72,14 @@ export async function POST(req: NextRequest) {
       openUrl: resolved.isOpenUrl ? resolved.sourceUrl : undefined,
     });
 
+    logRequest({
+      route: "add",
+      status: 200,
+      ms: Date.now() - startedAt,
+      source: result.source,
+      dataset: result.dataset,
+      usage: result.usage,
+    });
     const response: AddContenderResponse = {
       dataset: result.dataset,
       addedItemId: result.addedItemId,
@@ -84,8 +93,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(response);
   } catch (err) {
-    console.error("[Otti] /api/compare/add error:", err);
     const timedOut = err instanceof AiTimeoutError;
+    logRequest({
+      route: "add",
+      status: timedOut ? 504 : 500,
+      ms: Date.now() - startedAt,
+      error: err,
+    });
     return NextResponse.json(
       {
         error: timedOut

@@ -38,6 +38,8 @@ import type {
 } from "@/lib/schema";
 import { cleanShareText, SHARE_LIMITS } from "@/lib/share-card";
 import { getAdaptiveSwatch } from "@/lib/swatch";
+import { formatCheckedAt } from "@/lib/checked-at";
+import { formatIdr } from "@/lib/rupiah";
 import { isItemAudited } from "@/lib/tco";
 
 type ViewMode = "cards" | "rows" | "map";
@@ -53,7 +55,7 @@ const SHARE_INPUT_CLASS =
   "w-full h-[42px] rounded-[12px] border-[1.5px] border-[#141B29] bg-white px-3 text-[16px] sm:text-[13.5px] font-semibold text-[#141B29] outline-none focus:ring-2 focus:ring-[#1E40AF]/25";
 
 const BUDGET_FIT_STYLE: Record<
-  Exclude<BudgetFit, "unknown">,
+  BudgetFit,
   { label: string; className: string }
 > = {
   within: {
@@ -68,7 +70,26 @@ const BUDGET_FIT_STYLE: Record<
     label: "Over budget",
     className: "bg-[#F3DCE0] text-[#7D2434] border-[#141B29]",
   },
+  unknown: {
+    label: "Budget belum pasti",
+    className: "bg-[#F6F5F0] text-[#4C5667] border-[#CBD3DF]",
+  },
 };
+
+function describeCost(item: ProductItem): {
+  label: string;
+  value: string;
+  note?: string;
+} {
+  const { costBasis, effectiveCostIdr, costNote } = item.costData ?? {};
+  if (costBasis === "annual" && effectiveCostIdr !== undefined) {
+    return { label: "Biaya 12 bulan", value: formatIdr(effectiveCostIdr), note: costNote };
+  }
+  if (costBasis === "unit") {
+    return { label: "Harga per isi", value: item.realPrice, note: costNote };
+  }
+  return { label: "Hitungan aslinya", value: item.realPrice };
+}
 
 /** What the user typed for this run, used to prefill the share form. */
 export interface ShareSeed {
@@ -342,6 +363,9 @@ export function ComparisonWorkspace({
     return () => window.clearTimeout(timer);
   }, [typingState, askHistory]);
 
+  // Without a shared cost basis every `hemat` score is a placeholder
+  const hasCostRanking = dataset.costComparison !== "none";
+
   function getItemScore(item: ProductItem): number {
     if (activeVibe === "custom" && recommendation) {
       return recommendation.itemScores[item.id] ?? item.scores.balanced;
@@ -491,7 +515,12 @@ export function ComparisonWorkspace({
       setSharePath(null);
       setShareDraft(null);
       setOverrideRec(null);
-      if (activeVibe === "custom") setUserPickedVibe("balanced");
+      if (
+        activeVibe === "custom" ||
+        (activeVibe === "hemat" && json.dataset.costComparison === "none")
+      ) {
+        setUserPickedVibe("balanced");
+      }
       setNewCandidateInput("");
       setAddPanelOpen(false);
       setSelectedMapId(json.addedItemId);
@@ -643,56 +672,138 @@ export function ComparisonWorkspace({
     return "Demo lokal · isi GEMINI_API_KEY di .env.local";
   }, [meta]);
 
-  function renderCitationBadge(item: ProductItem, compact = false) {
-    if (!item.citation) return null;
-    const cited = item.citation.sourceIndices.flatMap((idx) => {
+  const isLiveResult = meta?.source === "gemini" || meta?.source === "cache";
+
+  function renderSourceLinks(indices: number[]) {
+    return indices.flatMap((idx) => {
       const source = dataset.sources?.[idx];
-      return source ? [{ idx, source }] : [];
+      if (!source) return [];
+      return [
+        <a
+          key={idx}
+          href={source.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`${source.title} (${source.domain})`}
+          aria-label={`Buka sumber ${idx + 1}: ${source.title}`}
+          className="px-1 py-1 text-[#174D3C] underline hover:text-[#1E40AF]"
+        >
+          [{idx + 1}]
+        </a>,
+      ];
     });
+  }
 
-    if (cited.length > 0) {
+  /** Says whether a source states this price. Mentioning the product is not enough. */
+  function renderPriceProof(item: ProductItem, compact = false) {
+    const size = compact ? "text-[9.5px]" : "text-[10.5px]";
+    if (!item.checkedAt && !isLiveResult) {
+      return meta?.source === "preset" ? (
+        <span
+          className={`inline-flex items-center rounded-full border border-[#CBD3DF] bg-[#F6F5F0] text-[#4C5667] font-bold px-2 py-0.5 ${size}`}
+        >
+          Harga contoh
+        </span>
+      ) : null;
+    }
+
+    const priceLinks = renderSourceLinks(item.priceSourceIndices ?? []);
+    const mentionLinks = renderSourceLinks(item.citation?.sourceIndices ?? []);
+    const linkPill = `inline-flex items-center rounded-full border border-[#141B29] bg-[#DDEBE4] text-[#174D3C] font-extrabold pl-2 pr-1 ${size}`;
+
+    if (priceLinks.length > 0) {
       return (
         <span
-          title="Ada halaman web yang nyebut barang ini. Harganya tetap perlu kamu cek di sana."
-          className={`inline-flex items-center gap-1 rounded-full border border-[#141B29] bg-[#DDEBE4] text-[#174D3C] font-extrabold ${
-            compact
-              ? "text-[9.5px] pl-1.5 pr-1"
-              : "text-[10.5px] pl-2 pr-1"
-          }`}
+          title="Otti dapet harga ini dari hasil Google yang nunjuk ke halaman ini. Harga di sana bisa udah berubah, jadi cek lagi sebelum bayar."
+          className={linkPill}
         >
-          <span>Ada sumber</span>
-          {cited.map(({ idx, source }) => (
-            <a
-              key={idx}
-              href={source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={`${source.title} (${source.domain})`}
-              aria-label={`Buka sumber ${idx + 1}: ${source.title}`}
-              className="px-1 py-1 text-[#174D3C] underline hover:text-[#1E40AF]"
-            >
-              [{idx + 1}]
-            </a>
-          ))}
+          <span>Cek harganya di</span>
+          {priceLinks}
         </span>
       );
     }
-
-    if (meta?.source === "gemini" || meta?.source === "cache") {
-      return (
+    return (
+      <>
         <span
-          className={`inline-flex items-center rounded-full border border-[#CBD3DF] bg-[#F6F5F0] text-[#4C5667] font-bold ${
-            compact
-              ? "text-[9.5px] px-1.5 py-0.5"
-              : "text-[10.5px] px-2 py-0.5"
+          title="Otti gak nemu sumber yang nyebut harga ini. Cek langsung di toko dulu ya."
+          className={`inline-flex items-center rounded-full border border-[#141B29] bg-[#F3E4B8] text-[#3B2F10] font-extrabold px-2 py-0.5 ${size}`}
+        >
+          Harga belum terverifikasi
+        </span>
+        {mentionLinks.length > 0 && (
+          <span
+            title="Halaman ini nyebut barangnya, tapi bukan harganya."
+            className={linkPill}
+          >
+            <span>Ada sumber</span>
+            {mentionLinks}
+          </span>
+        )}
+      </>
+    );
+  }
+
+  function renderPrice(item: ProductItem, compact = false) {
+    const cost = describeCost(item);
+    return (
+      <div className="space-y-1 min-w-0">
+        <div
+          className={`font-extrabold leading-snug text-[#141B29] break-words ${
+            compact ? "text-[14px]" : "text-[17px]"
           }`}
         >
-          Estimasi Otti
-        </span>
-      );
-    }
+          {item.tagPrice}
+        </div>
+        {showRealCost && (
+          <div className={compact ? "text-[11.5px]" : "text-[12.5px]"}>
+            <div className="font-bold leading-snug text-[#1E40AF]">
+              {cost.label}: {cost.value}
+            </div>
+            {cost.note && (
+              <div className="font-medium leading-snug text-[#4C5667] mt-0.5">
+                {cost.note}
+              </div>
+            )}
+          </div>
+        )}
+        {item.checkedAt && (
+          <div className="text-[11px] font-medium text-[#4C5667]">
+            Dicek {formatCheckedAt(item.checkedAt)}
+          </div>
+        )}
+      </div>
+    );
+  }
 
-    return null;
+  function renderBudgetFit(item: ProductItem, compact = false) {
+    if (activeVibe !== "custom" || !recommendation?.itemBudgetFit) return null;
+    const fit = recommendation.itemBudgetFit[item.id];
+    if (!fit) return null;
+    const style = BUDGET_FIT_STYLE[fit];
+    const overBy = recommendation.itemOverBudgetIdr?.[item.id];
+    return (
+      <span
+        className={`inline-block font-extrabold px-2 py-0.5 rounded-full border ${
+          compact ? "text-[10px]" : "text-[11px]"
+        } ${style.className}`}
+      >
+        {overBy ? `Lebih ${formatIdr(overBy)}` : style.label}
+      </span>
+    );
+  }
+
+  function renderRealityProof(item: ProductItem) {
+    if (!item.realitySourceIndices || !isItemAudited(item)) return null;
+    const links = renderSourceLinks(item.realitySourceIndices);
+    return (
+      <div className="text-[11.5px] leading-[1.4] font-semibold text-[#4C5667]">
+        {links.length > 0 ? (
+          <>Buktinya di {links}</>
+        ) : (
+          "Belum nemu bukti langsung, ini penilaian Otti."
+        )}
+      </div>
+    );
   }
 
   function toggleClaim(item: ProductItem) {
@@ -990,11 +1101,12 @@ export function ComparisonWorkspace({
                 <button
                   key={v.key}
                   type="button"
+                  disabled={v.key === "hemat" && !hasCostRanking}
                   onClick={() => {
                     setUserPickedVibe(v.key);
                     setCustomPanelOpen(false);
                   }}
-                  className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-bold border-[1.5px] border-[#141B29] cursor-pointer transition-colors ${
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-full text-[12.5px] sm:text-[13px] font-bold border-[1.5px] border-[#141B29] cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                     active
                       ? "bg-[#1E40AF] text-white"
                       : "bg-white text-[#141B29] hover:bg-[#F6F5F0]"
@@ -1049,7 +1161,7 @@ export function ComparisonWorkspace({
 
           <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 bg-[#FAF9F5] md:bg-transparent border border-[#E2E5EB] md:border-0 rounded-[12px] px-3.5 py-2 md:p-0">
             <span className="text-[12.5px] sm:text-[13px] font-bold text-[#141B29]">
-              {showRealCost ? "Hitung harga aslinya" : "Harga pajangan aja"}
+              {showRealCost ? "Tampilin biaya aslinya" : "Harga toko aja"}
             </span>
             <button
               type="button"
@@ -1069,6 +1181,13 @@ export function ComparisonWorkspace({
             </button>
           </div>
         </div>
+
+        {!hasCostRanking && (
+          <p className="m-0 text-[12.5px] sm:text-[13px] leading-[1.5] font-semibold text-[#4C5667]">
+            Biayanya belum bisa dibandingkan karena satuannya beda atau datanya
+            kurang. Jadi Otti gak nentuin mana yang paling hemat.
+          </p>
+        )}
 
         {/* Inline "+ Tambah penantang" Form */}
         {addPanelOpen && dataset.items.length < 4 && (
@@ -1465,39 +1584,18 @@ export function ComparisonWorkspace({
 
               {/* Band 1: Real Cost / Price */}
               <div className="px-3 py-1.5 bg-[#F0F5FC] border-b border-[#D6E2F3] text-[10.5px] font-extrabold uppercase tracking-wider text-[#1E3A8A]">
-                {showRealCost ? "Hitungan aslinya" : "Harga pajangan"}
+                Harga toko
               </div>
               <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#E2E5EB] border-b border-[#E2E5EB] bg-[#F8FBFF]">
-                {mobilePairItems.map(({ item: it }, colIdx) => {
-                  const isCustomMode =
-                    activeVibe === "custom" && !!recommendation;
-                  const fit = isCustomMode
-                    ? recommendation.itemBudgetFit?.[it.id]
-                    : undefined;
-                  const fitBadge =
-                    fit && fit !== "unknown" ? BUDGET_FIT_STYLE[fit] : null;
-                  return (
-                    <div key={`price-${colIdx}-${it.id}`} className="p-3 space-y-1">
-                      <div
-                        className={`text-[13.5px] font-extrabold leading-snug ${
-                          showRealCost ? "text-[#1E40AF]" : "text-[#141B29]"
-                        }`}
-                      >
-                        {showRealCost ? it.realPrice : it.tagPrice}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                        {renderCitationBadge(it, true)}
-                        {fitBadge && (
-                          <span
-                            className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
-                          >
-                            {fitBadge.label}
-                          </span>
-                        )}
-                      </div>
+                {mobilePairItems.map(({ item: it }, colIdx) => (
+                  <div key={`price-${colIdx}-${it.id}`} className="p-3 space-y-1.5 min-w-0">
+                    {renderPrice(it, true)}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {renderPriceProof(it, true)}
+                      {renderBudgetFit(it, true)}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
 
               {/* Band 2: Honest Summary */}
@@ -1543,11 +1641,11 @@ export function ComparisonWorkspace({
                 {mobilePairItems.map(({ item: it }, colIdx) => {
                   const isOpen = !!openClaims[it.id];
                   return (
+                    <div key={`claim-${colIdx}-${it.id}`} className="flex flex-col">
                     <button
-                      key={`claim-${colIdx}-${it.id}`}
                       type="button"
                       onClick={() => toggleClaim(it)}
-                      className="p-3 text-left bg-transparent hover:bg-[#F6F5F0] border-0 cursor-pointer flex flex-col justify-between gap-1.5"
+                      className="p-3 grow text-left bg-transparent hover:bg-[#F6F5F0] border-0 cursor-pointer flex flex-col justify-between gap-1.5"
                     >
                       <div className="space-y-1">
                         <div
@@ -1576,6 +1674,10 @@ export function ComparisonWorkspace({
                         )}
                       </span>
                     </button>
+                    {isOpen && (
+                      <div className="px-3 pb-3">{renderRealityProof(it)}</div>
+                    )}
+                    </div>
                   );
                 })}
               </div>
@@ -1613,11 +1715,6 @@ export function ComparisonWorkspace({
             const isTop = isCustomMode
               ? recommendation.recommendedItemId === it.id
               : idx === 0;
-            const fit = isCustomMode
-              ? recommendation.itemBudgetFit?.[it.id]
-              : undefined;
-            const fitBadge =
-              fit && fit !== "unknown" ? BUDGET_FIT_STYLE[fit] : null;
             const score = getItemScore(it);
 
             return (
@@ -1660,28 +1757,16 @@ export function ComparisonWorkspace({
                         Patokan: {it.variantAssumed}
                       </div>
                     )}
-                    <div className="mt-2 pt-2 border-t border-[#E2E5EB]">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="text-[12px] font-semibold text-[#647084]">
-                          {showRealCost ? "Hitungan aslinya" : "Harga pajangan"}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {renderCitationBadge(it)}
-                          {fitBadge && (
-                            <span
-                              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${fitBadge.className}`}
-                            >
-                              {fitBadge.label}
-                            </span>
-                          )}
+                    <div className="mt-2 pt-2 border-t border-[#E2E5EB] space-y-2">
+                      <div>
+                        <div className="text-[12px] font-semibold text-[#4C5667]">
+                          Harga toko
                         </div>
+                        {renderPrice(it)}
                       </div>
-                      <div
-                        className={`text-[15.5px] font-extrabold mt-0.5 ${
-                          showRealCost ? "text-[#1E40AF]" : "text-[#141B29]"
-                        }`}
-                      >
-                        {showRealCost ? it.realPrice : it.tagPrice}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {renderPriceProof(it)}
+                        {renderBudgetFit(it)}
                       </div>
                     </div>
                   </div>
@@ -1736,6 +1821,7 @@ export function ComparisonWorkspace({
                       </div>
                     )}
                   </button>
+                  {isOpen && renderRealityProof(it)}
                 </div>
 
                 <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 space-y-2 text-[13.5px] leading-[1.5] text-[#3B2F10]">
@@ -1912,15 +1998,18 @@ export function ComparisonWorkspace({
 
               {/* Row 0: Real Cost / Harga Etalase */}
               <div className="px-3 py-1.5 bg-[#F0F5FC] border-b border-[#D6E2F3] text-[10.5px] font-extrabold uppercase tracking-wider text-[#1E3A8A]">
-                {showRealCost ? "Biaya aslinya" : "Harga pajangan"}
+                Harga toko
               </div>
               <div className="grid grid-cols-2 divide-x-[1.5px] divide-[#D6E2F3] border-b border-[#E2E5EB] bg-[#F8FBFF]">
                 {mobilePairItems.map(({ item: it }, colIdx) => (
                   <div
                     key={`tbl-cost-${colIdx}-${it.id}`}
-                    className="p-3 text-[13px] font-extrabold text-[#1E40AF] leading-snug"
+                    className="p-3 min-w-0"
                   >
-                    {showRealCost ? it.realPrice : it.tagPrice}
+                    {renderPrice(it, true)}
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {renderPriceProof(it, true)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1982,15 +2071,16 @@ export function ComparisonWorkspace({
               </thead>
               <tbody className="divide-y divide-[#E2E5EB] text-[14px]">
                 <tr className="bg-[#F0F5FC]">
-                  <td className="py-3.5 pr-4 font-bold">
-                    {showRealCost ? "Biaya aslinya" : "Harga pajangan"}
-                  </td>
+                  <td className="py-3.5 pr-4 font-bold">Harga toko</td>
                   {ranked.map((it) => (
                     <td
                       key={it.id}
-                      className="py-3.5 px-3 font-extrabold text-[#1E40AF]"
+                      className="py-3.5 px-3 align-top"
                     >
-                      {showRealCost ? it.realPrice : it.tagPrice}
+                      {renderPrice(it, true)}
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {renderPriceProof(it, true)}
+                      </div>
                     </td>
                   ))}
                 </tr>
@@ -2037,7 +2127,9 @@ export function ComparisonWorkspace({
                 Budget pick
               </span>
               <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10.5px] sm:text-[11px] font-bold text-[#647084] pointer-events-none whitespace-nowrap">
-                Lebih ramah dompet →
+                {hasCostRanking
+                  ? "Lebih ramah dompet →"
+                  : "Posisi harga belum bisa dihitung"}
               </span>
 
               {ranked.map((it, idx) => {
@@ -2472,7 +2564,7 @@ export function ComparisonWorkspace({
                             {opt.name}
                           </div>
                           <div className="text-[12.5px] font-semibold text-[#4C5667] mt-0.5 truncate">
-                            {showRealCost ? opt.realPrice : opt.tagPrice}
+                            {opt.tagPrice}
                           </div>
                         </div>
                       </div>

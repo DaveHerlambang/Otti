@@ -154,8 +154,8 @@ export function buildCacheKey(parts: {
     maxBudget: (parts.maxBudget ?? "").trim().toLowerCase(),
   });
   // Bump whenever the shape or meaning of a cached dataset changes.
-  // v3: v2 entries may hold a failed audit.
-  return "cmp_v3_" + hashValue(normalized);
+  // v4: costs mean a 12-month total, and prices carry their own proof.
+  return "cmp_v4_" + hashValue(normalized);
 }
 
 export async function getCachedComparison(

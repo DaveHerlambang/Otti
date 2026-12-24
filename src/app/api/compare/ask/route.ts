@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateFollowUpAnswerWithGemini } from "@/lib/gemini";
 import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
+import { logRequest } from "@/lib/request-log";
 import {
   AskFollowUpRequestSchema,
   type AskFollowUpResponse,
@@ -63,6 +64,12 @@ export async function POST(req: NextRequest) {
       history,
     });
 
+    logRequest({
+      route: "ask",
+      status: 200,
+      ms: Date.now() - startedAt,
+      source: result.source,
+    });
     const response: AskFollowUpResponse = {
       answer: result.answer,
       suggestedPickId: result.suggestedPickId,
@@ -76,8 +83,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(response);
   } catch (err) {
-    console.error("[Otti] /api/compare/ask error:", err);
     const timedOut = err instanceof AiTimeoutError;
+    logRequest({
+      route: "ask",
+      status: timedOut ? 504 : 500,
+      ms: Date.now() - startedAt,
+      error: err,
+    });
     return NextResponse.json(
       {
         error: timedOut

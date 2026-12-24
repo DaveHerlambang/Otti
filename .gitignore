@@ -69,3 +69,6 @@ test-results/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Eval output (contains AI answers)
+/evals/results/

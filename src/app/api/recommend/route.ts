@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateRecommendationWithGemini } from "@/lib/gemini";
 import { AiTimeoutError } from "@/lib/ai-call";
 import { getClientIp } from "@/lib/ip";
+import { logRequest } from "@/lib/request-log";
 import {
   RecommendRequestSchema,
   type RecommendResponse,
@@ -59,6 +60,12 @@ export async function POST(req: NextRequest) {
       maxBudget: budgetText || undefined,
     });
 
+    logRequest({
+      route: "recommend",
+      status: 200,
+      ms: Date.now() - startedAt,
+      source: result.source,
+    });
     const response: RecommendResponse = {
       recommendation: result.recommendation,
       meta: {
@@ -69,8 +76,13 @@ export async function POST(req: NextRequest) {
     };
     return NextResponse.json(response);
   } catch (err) {
-    console.error("[CekDulu] /api/recommend error:", err);
     const timedOut = err instanceof AiTimeoutError;
+    logRequest({
+      route: "recommend",
+      status: timedOut ? 504 : 500,
+      ms: Date.now() - startedAt,
+      error: err,
+    });
     return NextResponse.json(
       {
         error: timedOut

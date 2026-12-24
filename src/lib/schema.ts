@@ -30,6 +30,8 @@ export const PersonalRecommendationSchema = z.object({
   budgetVerdict: z.string().optional(),
   itemScores: z.record(z.string(), z.number().min(0).max(100)),
   itemBudgetFit: z.record(z.string(), BudgetFitSchema).optional(),
+  // Computed by code, only for products above the budget
+  itemOverBudgetIdr: z.record(z.string(), z.number().positive()).optional(),
 });
 export type PersonalRecommendation = z.infer<
   typeof PersonalRecommendationSchema
@@ -66,11 +68,16 @@ export const CostBreakdownSchema = z.object({
   netQty: z.number().positive().optional(),
   unit: z.string().max(24).optional(),
   refillPriceIdr: z.number().nonnegative().optional(),
+  // Same unit as netQty. Absent means a refill is as big as the first purchase
+  refillQty: z.number().positive().optional(),
+  oneTimeFeeIdr: z.number().nonnegative().optional(),
   monthlyExtraIdr: z.number().nonnegative().optional(),
   usageMonths: z.number().positive().optional(),
   computedUnitLabel: z.string().optional(),
+  costNote: z.string().optional(),
   effectiveCostIdr: z.number().nonnegative().optional(),
-  costBasis: z.enum(["unit", "monthly", "total"]).optional(),
+  // "monthly" and "total" only exist on datasets saved before v1.3.0
+  costBasis: z.enum(["annual", "unit", "monthly", "total"]).optional(),
 });
 export type CostBreakdown = z.infer<typeof CostBreakdownSchema>;
 
@@ -80,6 +87,13 @@ export const ItemCitationSchema = z.object({
   verified: z.boolean(),
 });
 export type ItemCitation = z.infer<typeof ItemCitationSchema>;
+
+/** A sentence that Google linked to web pages. Dropped once the audit is done. */
+export const ItemEvidenceSchema = z.object({
+  text: z.string().min(1).max(400),
+  sourceIndices: z.array(z.number().int().nonnegative()).max(4),
+});
+export type ItemEvidence = z.infer<typeof ItemEvidenceSchema>;
 
 export const SleeperPickSchema = z.object({
   name: z.string().min(1),
@@ -98,6 +112,12 @@ export const ProductItemSchema = z.object({
   realPrice: z.string().min(1),
   costData: CostBreakdownSchema.optional(),
   citation: ItemCitationSchema.optional(),
+  // Sources with a linked sentence that states this price. Empty means unproven
+  priceSourceIndices: z.array(z.number().int().nonnegative()).max(3).optional(),
+  // Independent sources behind `reality`. Empty means Otti found no proof
+  realitySourceIndices: z.array(z.number().int().nonnegative()).max(3).optional(),
+  checkedAt: z.string().max(40).optional(),
+  evidence: z.array(ItemEvidenceSchema).max(4).optional(),
   scores: z.object({
     balanced: z.number().min(0).max(100),
     hemat: z.number().min(0).max(100),
@@ -121,6 +141,7 @@ export type ProductItem = z.infer<typeof ProductItemSchema>;
 export const ComparisonTelemetrySchema = z.object({
   searchQueryCount: z.number().int().nonnegative().optional(),
   groundedItemCount: z.number().int().nonnegative().optional(),
+  pricedItemCount: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative().optional(),
 });
 export type ComparisonTelemetry = z.infer<typeof ComparisonTelemetrySchema>;
@@ -148,6 +169,8 @@ export const ComparisonDatasetSchema = z.object({
   telemetry: ComparisonTelemetrySchema.optional(),
   // Absent on presets, "Cariin" results and datasets saved before v1.2.0
   auditStatus: AuditStatusSchema.optional(),
+  // How `hemat` was ranked. "none" means costs share no basis, so there is no ranking
+  costComparison: z.enum(["annual", "unit", "none"]).optional(),
   recommendation: PersonalRecommendationSchema.optional(),
 });
 export type ComparisonDataset = z.infer<typeof ComparisonDatasetSchema>;

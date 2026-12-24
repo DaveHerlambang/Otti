@@ -45,6 +45,7 @@ export const PRESET_CARDS: PresetMeta[] = [
 export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
   cushion: {
     tag: "Beauty · Cushion viral TikTok",
+    category: "skincare",
     headline: "3 Cushion Viral: Mana yang beneran worth the hype?",
     slots: [
       "Somethinc Copy Paste Cushion",
@@ -64,6 +65,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Somethinc Copy Paste",
         swatch: "#DCE7F5",
         tagPrice: "Rp 185.000 (15 g)",
+        costData: { tagPriceIdr: 185000, netQty: 15, unit: "g", refillPriceIdr: 129000 },
         realPrice: "Rp 12.300 / gram · Refill Rp 129rb",
         scores: { balanced: 91, hemat: 78, nyaman: 96, awet: 82 },
         coords: { x: 64, y: 24 },
@@ -91,6 +93,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Skintific Cover All",
         swatch: "#F3DCE0",
         tagPrice: "Rp 169.000 (11 g)",
+        costData: { tagPriceIdr: 169000, netQty: 11, unit: "g" },
         realPrice: "Rp 15.300 / gram · Netto lebih dikit!",
         scores: { balanced: 85, hemat: 64, nyaman: 78, awet: 95 },
         coords: { x: 40, y: 26 },
@@ -118,6 +121,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Wardah Colorfit Glow",
         swatch: "#F3E4B8",
         tagPrice: "Rp 125.000 (15 g)",
+        costData: { tagPriceIdr: 125000, netQty: 15, unit: "g" },
         realPrice: "Rp 8.300 / gram · Most budget friendly",
         scores: { balanced: 83, hemat: 96, nyaman: 84, awet: 74 },
         coords: { x: 84, y: 40 },
@@ -145,6 +149,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
 
   laptop: {
     tag: "Tech · Laptop kerja 10–13jt",
+    category: "gadget",
     headline: "3 Laptop Kerja: Mana yang paling worth buat daily hustle?",
     slots: [
       "Lenovo ThinkBook 14 G6",
@@ -164,6 +169,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "ThinkBook 14 G6",
         swatch: "#DCE7F5",
         tagPrice: "Rp 9.800.000",
+        costData: { tagPriceIdr: 9800000 },
         realPrice: "Rp 9,8 jt · Future-proof 4–5 tahun",
         scores: { balanced: 90, hemat: 95, nyaman: 82, awet: 96 },
         coords: { x: 80, y: 26 },
@@ -191,6 +197,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Zenbook 14 OLED",
         swatch: "#F3E4B8",
         tagPrice: "Rp 12.900.000",
+        costData: { tagPriceIdr: 12900000 },
         realPrice: "Rp 12,9 jt · RAM disolder permanen",
         scores: { balanced: 88, hemat: 62, nyaman: 96, awet: 72 },
         coords: { x: 34, y: 20 },
@@ -218,6 +225,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Swift Go 14",
         swatch: "#DDEBE4",
         tagPrice: "Rp 11.200.000",
+        costData: { tagPriceIdr: 11200000 },
         realPrice: "Rp 11,2 jt · Kenceng tapi RAM fix",
         scores: { balanced: 85, hemat: 78, nyaman: 84, awet: 78 },
         coords: { x: 60, y: 38 },
@@ -245,6 +253,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
 
   kos: {
     tag: "Living · Survei kos Jaksel",
+    category: "kos",
     headline: "3 Kos Jaksel: Mana yang beneran ramah di gaji bulanan?",
     slots: [
       "Kos Cemara Pancoran",
@@ -263,6 +272,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Kos Cemara · Pancoran",
         swatch: "#DDEBE4",
         tagPrice: "Rp 2.100.000 / bln",
+        costData: { tagPriceIdr: 2100000, unit: "bulan" },
         realPrice: "Rp 2.100.000 / bln (all-in, no hidden fee)",
         scores: { balanced: 92, hemat: 88, nyaman: 90, awet: 92 },
         coords: { x: 74, y: 22 },
@@ -289,6 +299,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Kos Melati · Tebet",
         swatch: "#F3DCE0",
         tagPrice: "Rp 1.850.000 / bln",
+        costData: { tagPriceIdr: 1850000, unit: "bulan", monthlyExtraIdr: 480000 },
         realPrice: "±Rp 2.330.000 / bln (+480rb hidden cost!)",
         scores: { balanced: 80, hemat: 68, nyaman: 86, awet: 76 },
         coords: { x: 42, y: 38 },
@@ -315,6 +326,7 @@ export const PRESET_DATASETS: Record<PresetKey, ComparisonDataset> = {
         name: "Kos Rindang · Pasar Minggu",
         swatch: "#DCE7F5",
         tagPrice: "Rp 1.650.000 / bln",
+        costData: { tagPriceIdr: 1650000, unit: "bulan", monthlyExtraIdr: 330000 },
         realPrice: "±Rp 1.980.000 / bln (+ token)",
         scores: { balanced: 87, hemat: 95, nyaman: 92, awet: 88 },
         coords: { x: 86, y: 30 },

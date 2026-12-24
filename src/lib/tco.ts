@@ -1,330 +1,23 @@
 import type {
-  CategoryKey,
   ComparisonDataset,
   CostBreakdown,
   GroundingSource,
-  ItemCitation,
   PersonalRecommendation,
   ProductItem,
   SleeperPick,
 } from "./schema";
-import { sentenceMentionsProduct } from "./source-match.ts";
-
-export interface RawGroundingSupport {
-  text: string;
-  chunkIndices: number[];
-}
-
-interface NormalizedUnit {
-  canonicalUnit: string;
-  family: "mass_vol" | "count" | "monthly" | "other";
-  multiplier: number;
-}
-
-export function formatIdr(amount: number): string {
-  if (!Number.isFinite(amount) || amount < 0) return "Rp 0";
-  const rounded = Math.round(amount);
-  const formatted = rounded
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `Rp ${formatted}`;
-}
-
-function normalizeUnit(rawUnit?: string): NormalizedUnit | null {
-  if (!rawUnit) return null;
-  const u = rawUnit.trim().toLowerCase().replace(/^\//, "");
-  if (!u) return null;
-
-  if (["g", "gr", "gram", "grams"].includes(u)) {
-    return { canonicalUnit: "g", family: "mass_vol", multiplier: 1 };
-  }
-  if (["kg", "kilogram"].includes(u)) {
-    return { canonicalUnit: "g", family: "mass_vol", multiplier: 1000 };
-  }
-  if (["ml", "cc"].includes(u)) {
-    return { canonicalUnit: "ml", family: "mass_vol", multiplier: 1 };
-  }
-  if (["l", "liter", "litre"].includes(u)) {
-    return { canonicalUnit: "ml", family: "mass_vol", multiplier: 1000 };
-  }
-  if (["pcs", "pc", "lembar", "sheet", "kapsul", "tablet", "sachet", "porsi", "butir", "pasang"].includes(u)) {
-    return { canonicalUnit: u === "pc" ? "pcs" : u, family: "count", multiplier: 1 };
-  }
-  if (["bulan", "bln", "month", "mo"].includes(u)) {
-    return { canonicalUnit: "bln", family: "monthly", multiplier: 1 };
-  }
-  return { canonicalUnit: u, family: "other", multiplier: 1 };
-}
-
-/**
- * Computes deterministic Indonesian Rupiah unit-cost / monthly / 12-month TCO
- * from raw numeric `costData` fields so arithmetic never relies on LLM math.
- */
-export function computeItemCostBreakdown(
-  costData?: CostBreakdown,
-  category?: CategoryKey
-): CostBreakdown | undefined {
-  if (!costData) return undefined;
-
-  const tagPrice =
-    typeof costData.tagPriceIdr === "number" &&
-    Number.isFinite(costData.tagPriceIdr) &&
-    costData.tagPriceIdr > 0
-      ? costData.tagPriceIdr
-      : undefined;
-
-  if (tagPrice === undefined) return costData;
-
-  const unitInfo = normalizeUnit(costData.unit);
-  const netQty =
-    typeof costData.netQty === "number" &&
-    Number.isFinite(costData.netQty) &&
-    costData.netQty > 0
-      ? costData.netQty
-      : undefined;
-  const refillPrice =
-    typeof costData.refillPriceIdr === "number" &&
-    Number.isFinite(costData.refillPriceIdr) &&
-    costData.refillPriceIdr > 0
-      ? costData.refillPriceIdr
-      : undefined;
-  const monthlyExtra =
-    typeof costData.monthlyExtraIdr === "number" &&
-    Number.isFinite(costData.monthlyExtraIdr) &&
-    costData.monthlyExtraIdr > 0
-      ? costData.monthlyExtraIdr
-      : 0;
-  const usageMonths =
-    typeof costData.usageMonths === "number" &&
-    Number.isFinite(costData.usageMonths) &&
-    costData.usageMonths > 0
-      ? costData.usageMonths
-      : undefined;
-
-  // Case 1: Monthly recurring (kos, internet, subscription)
-  if (category === "kos" || unitInfo?.family === "monthly") {
-    const monthlyTotal = Math.round(tagPrice + monthlyExtra);
-    const label =
-      monthlyExtra > 0
-        ? `${formatIdr(monthlyTotal)}/bln (+${formatIdr(monthlyExtra)} ekstra)`
-        : `${formatIdr(monthlyTotal)}/bln`;
-    return {
-      ...costData,
-      computedUnitLabel: label,
-      effectiveCostIdr: monthlyTotal,
-      costBasis: "monthly",
-    };
-  }
-
-  // Case 2: Consumable unit-cost (skincare g/ml, F&B, sachets, sheets)
-  if (
-    netQty &&
-    unitInfo &&
-    (unitInfo.family === "mass_vol" || unitInfo.family === "count")
-  ) {
-    const normalizedQty = netQty * unitInfo.multiplier;
-    const perUnit = tagPrice / normalizedQty;
-    const refillPerUnit = refillPrice ? refillPrice / normalizedQty : undefined;
-
-    const label = refillPerUnit
-      ? `${formatIdr(perUnit)}/${unitInfo.canonicalUnit} (refill ${formatIdr(refillPerUnit)}/${unitInfo.canonicalUnit})`
-      : `${formatIdr(perUnit)}/${unitInfo.canonicalUnit} (${Math.round(normalizedQty)}${unitInfo.canonicalUnit})`;
-
-    return {
-      ...costData,
-      computedUnitLabel: label,
-      effectiveCostIdr: Math.round(refillPerUnit ?? perUnit),
-      costBasis: "unit",
-    };
-  }
-
-  // Case 3: Hardware / durable goods with refill or 12-month operating extra
-  if ((refillPrice && usageMonths) || monthlyExtra > 0) {
-    const refillsPerYear =
-      refillPrice && usageMonths
-        ? Math.max(0, Math.floor(12 / usageMonths) - 1)
-        : 0;
-    const annualExtra = Math.round(
-      refillsPerYear * (refillPrice ?? 0) + monthlyExtra * 12
-    );
-    const tco12m = Math.round(tagPrice + annualExtra);
-    return {
-      ...costData,
-      computedUnitLabel:
-        tco12m > tagPrice
-          ? `${formatIdr(tco12m)} (estimasi 1 thn)`
-          : formatIdr(tagPrice),
-      effectiveCostIdr: tco12m,
-      costBasis: "total",
-    };
-  }
-
-  if (refillPrice) {
-    const withFirstRefill = Math.round(tagPrice + refillPrice);
-    return {
-      ...costData,
-      computedUnitLabel: `${formatIdr(withFirstRefill)} (termasuk +${formatIdr(refillPrice)} aksesori/refill)`,
-      effectiveCostIdr: withFirstRefill,
-      costBasis: "total",
-    };
-  }
-
-  return {
-    ...costData,
-    computedUnitLabel: formatIdr(tagPrice),
-    effectiveCostIdr: Math.round(tagPrice),
-    costBasis: "total",
-  };
-}
-
-function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, Math.round(val)));
-}
-
-/**
- * Applies deterministic TCO calculation to every item and calibrates `scores.hemat`
- * plus Sweet Spot 2D Map `coords.x` monotonically when all items share the same
- * comparable cost basis — preventing LLM contradictions between `hemat` and `x`.
- */
-export function calibrateCostMetrics(
-  items: ProductItem[],
-  category?: CategoryKey
-): ProductItem[] {
-  const enriched = items.map((item) => {
-    const computed = computeItemCostBreakdown(item.costData, category);
-    if (!computed?.computedUnitLabel) return item;
-
-    return {
-      ...item,
-      costData: computed,
-      realPrice: computed.computedUnitLabel,
-    };
-  });
-
-  const validCosts = enriched
-    .map((it) => ({
-      id: it.id,
-      cost: it.costData?.effectiveCostIdr,
-      basis: it.costData?.costBasis,
-    }))
-    .filter(
-      (entry): entry is { id: string; cost: number; basis: "unit" | "monthly" | "total" } =>
-        typeof entry.cost === "number" &&
-        Number.isFinite(entry.cost) &&
-        entry.cost > 0 &&
-        Boolean(entry.basis)
-    );
-
-  // Only override scores.hemat and coords.x if ALL items have valid, same-basis costs
-  if (validCosts.length !== enriched.length || validCosts.length < 2) {
-    return enriched;
-  }
-
-  const firstBasis = validCosts[0].basis;
-  const allSameBasis = validCosts.every((v) => v.basis === firstBasis);
-  if (!allSameBasis) {
-    return enriched;
-  }
-
-  const minCost = Math.min(...validCosts.map((v) => v.cost));
-  const maxCost = Math.max(...validCosts.map((v) => v.cost));
-  const costMap = new Map(validCosts.map((v) => [v.id, v.cost]));
-
-  return enriched.map((item) => {
-    const cost = costMap.get(item.id)!;
-    if (maxCost === minCost) {
-      return {
-        ...item,
-        scores: { ...item.scores, hemat: 80 },
-        coords: { ...item.coords, x: 56 },
-      };
-    }
-
-    // Use log-ratio normalization so a 3x price gap maps smoothly without cramping
-    const logMin = Math.log(minCost);
-    const logMax = Math.log(maxCost);
-    const logCur = Math.log(cost);
-    // cheapness: 1 = cheapest in set, 0 = most expensive in set
-    const cheapness = (logMax - logCur) / (logMax - logMin);
-
-    // Spread scales gently with actual price ratio (e.g. 5% diff shouldn't be 45 vs 94)
-    const ratio = maxCost / minCost;
-    const spreadFactor = Math.min(1, Math.log(ratio) / Math.log(2.5));
-    const hematLow = Math.round(76 - 30 * spreadFactor); // 46..76
-    const hematHigh = Math.round(82 + 12 * spreadFactor); // 82..94
-    const xLow = Math.round(48 - 22 * spreadFactor); // 26..48
-    const xHigh = Math.round(62 + 20 * spreadFactor); // 62..82
-
-    const nextHemat = clamp(hematLow + cheapness * (hematHigh - hematLow), 38, 96);
-    const nextX = clamp(xLow + cheapness * (xHigh - xLow), 22, 84);
-
-    return {
-      ...item,
-      scores: {
-        ...item.scores,
-        hemat: nextHemat,
-      },
-      coords: {
-        ...item.coords,
-        x: nextX,
-      },
-    };
-  });
-}
-
-/**
- * Maps Vertex AI `groundingMetadata.groundingSupports` segments onto individual
- * `ProductItem`s using deduplicated source indices (pointing into `sources[]`).
- * A match only means the source mentions that exact product, not that its price fits.
- */
-export function mapGroundingSupportsToItems(
-  items: ProductItem[],
-  sources: GroundingSource[],
-  supports: RawGroundingSupport[],
-  rawChunkIndexToSourceIndex: Map<number, number>
-): ProductItem[] {
-  if (sources.length === 0 || supports.length === 0) {
-    return items.map((it) => ({
-      ...it,
-      citation: { sourceIndices: [], verified: false },
-    }));
-  }
-
-  return items.map((item) => {
-    const matchedIndices = new Set<number>();
-
-    for (const sup of supports) {
-      if (sentenceMentionsProduct(item.name, sup.text)) {
-        for (const rawIdx of sup.chunkIndices) {
-          const mapped = rawChunkIndexToSourceIndex.get(rawIdx);
-          if (mapped !== undefined && mapped < sources.length) {
-            matchedIndices.add(mapped);
-          }
-        }
-      }
-    }
-
-    const sourceIndices = Array.from(matchedIndices)
-      .sort((a, b) => a - b)
-      .slice(0, 3);
-
-    const citation: ItemCitation = {
-      sourceIndices,
-      verified: sourceIndices.length > 0,
-    };
-
-    return {
-      ...item,
-      citation,
-    };
-  });
-}
+import { applyCostMetrics } from "./cost.ts";
+import {
+  attachEvidence,
+  pickRealitySources,
+  type RawGroundingSupport,
+} from "./evidence.ts";
 
 /**
  * Merges a newly researched contender into an existing comparison dataset:
  * - Deduplicates `id` and appends with a fresh swatch
  * - Merges new `sources` without shifting existing items' citation indices
- * - Re-calibrates deterministic TCO (`hemat` + `coords.x`) across all items
+ * - Re-ranks costs (`hemat` + `coords.x`) across all items
  */
 export function mergeContenderIntoDataset(params: {
   dataset: ComparisonDataset;
@@ -334,6 +27,7 @@ export function mergeContenderIntoDataset(params: {
   rawChunkIndexToNewSourceIndex: Map<number, number>;
   newSearchQueries?: string[];
   swatch: string;
+  checkedAt: string;
 }): { dataset: ComparisonDataset; addedItemId: string } {
   const {
     dataset,
@@ -383,17 +77,24 @@ export function mergeContenderIntoDataset(params: {
     swatch,
   };
 
-  const [citedNewItem] = mapGroundingSupportsToItems(
-    [candidateItem],
-    mergedSources,
-    newSupports,
-    remappedRawChunks
-  );
-
-  const calibratedAll = calibrateCostMetrics(
-    [...dataset.items, citedNewItem],
-    dataset.category
-  );
+  const [linkedItem] = attachEvidence({
+    items: [candidateItem],
+    sources: mergedSources,
+    supports: newSupports,
+    rawChunkIndexToSourceIndex: remappedRawChunks,
+    checkedAt: params.checkedAt,
+    otherNames: dataset.items.map((it) => it.name),
+  });
+  // Its claim was written in the same call as the search, so nothing ties it to a source
+  const citedNewItem: ProductItem = {
+    ...linkedItem,
+    realitySourceIndices: isItemAudited(linkedItem) ? [] : undefined,
+    // Only an audit that still has to be repeated needs the sentences
+    evidence:
+      dataset.auditStatus && dataset.auditStatus !== "done"
+        ? linkedItem.evidence
+        : undefined,
+  };
 
   const mergedQueries = Array.from(
     new Set([...(dataset.searchQueries ?? []), ...newSearchQueries])
@@ -401,14 +102,14 @@ export function mergeContenderIntoDataset(params: {
 
   return {
     addedItemId: safeId,
-    dataset: {
+    dataset: applyCostMetrics({
       ...dataset,
-      items: calibratedAll,
+      items: [...dataset.items, citedNewItem],
       sources: mergedSources,
       searchQueries: mergedQueries,
       // Clear stale personal recommendation since contenders changed
       recommendation: undefined,
-    },
+    }),
   };
 }
 
@@ -425,6 +126,8 @@ export interface AuditPassItemPatch {
     awet?: number;
   };
   coordY?: number;
+  /** Source numbers as shown to the user, starting at 1. */
+  realitySources?: number[];
 }
 
 export interface AuditPassPayload {
@@ -472,6 +175,7 @@ export function settleAudit(
 ): ComparisonDataset {
   const auditedCount = dataset.items.filter(isItemAudited).length;
   const allAudited = auditedCount === dataset.items.length;
+  const isDone = allAudited && hasVerdict;
 
   return {
     ...dataset,
@@ -484,10 +188,12 @@ export function settleAudit(
       for (const key of AUDITED_FIELDS) {
         if (next[key] === PENDING_AUDIT_TEXT[key]) next[key] = UNAUDITED_TEXT[key];
       }
+      // A repeated audit still needs the sentences, a finished one must not keep them
+      if (isDone) delete next.evidence;
       return next;
     }),
     auditStatus:
-      allAudited && hasVerdict
+      isDone
         ? "done"
         : auditedCount > 0
           ? "partial"
@@ -564,7 +270,7 @@ export function sanitizeProductItem(
       y: clampInt(y, 14, 86),
     },
     vibeLine: textOr(obj.vibeLine, UNAUDITED_TEXT.vibeLine),
-    good: good.length > 0 ? good : ["Data spek awal sudah dikumpulkan"],
+    good: good.length > 0 ? good : ["Otti belum nemu kelebihannya"],
     minus: textOr(obj.minus, "Cek detail kompromi di tabel."),
     longTermIssues: textOr(obj.longTermIssues, "") || undefined,
     claim: textOr(obj.claim, UNAUDITED_TEXT.claim),
@@ -576,7 +282,8 @@ export function sanitizeProductItem(
 /**
  * Pure sanitizer for LLM-emitted `costData` before Zod validation:
  * strips `null`, non-finite numbers, negative amounts, and `<= 0` values on
- * strictly positive fields (`netQty`, `usageMonths`) while keeping valid fields intact.
+ * strictly positive fields (`netQty`, `refillQty`, `usageMonths`). Computed fields are
+ * dropped, because only `cost.ts` may write them.
  */
 export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -584,7 +291,7 @@ export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
   const out: CostBreakdown = {};
 
   const assignNonNeg = (
-    key: "tagPriceIdr" | "refillPriceIdr" | "monthlyExtraIdr" | "effectiveCostIdr"
+    key: "tagPriceIdr" | "refillPriceIdr" | "monthlyExtraIdr" | "oneTimeFeeIdr"
   ) => {
     const val = obj[key];
     if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
@@ -592,7 +299,7 @@ export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
     }
   };
 
-  const assignPositive = (key: "netQty" | "usageMonths") => {
+  const assignPositive = (key: "netQty" | "usageMonths" | "refillQty") => {
     const val = obj[key];
     if (typeof val === "number" && Number.isFinite(val) && val > 0) {
       out[key] = val;
@@ -603,25 +310,13 @@ export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
   assignPositive("netQty");
   assignNonNeg("refillPriceIdr");
   assignNonNeg("monthlyExtraIdr");
+  assignPositive("refillQty");
+  assignNonNeg("oneTimeFeeIdr");
   assignPositive("usageMonths");
-  assignNonNeg("effectiveCostIdr");
 
   if (typeof obj.unit === "string") {
     const trimmed = obj.unit.trim().slice(0, 24);
     if (trimmed.length > 0) out.unit = trimmed;
-  }
-
-  if (typeof obj.computedUnitLabel === "string") {
-    const trimmed = obj.computedUnitLabel.trim();
-    if (trimmed.length > 0) out.computedUnitLabel = trimmed;
-  }
-
-  if (
-    obj.costBasis === "unit" ||
-    obj.costBasis === "monthly" ||
-    obj.costBasis === "total"
-  ) {
-    out.costBasis = obj.costBasis;
   }
 
   return Object.keys(out).length > 0 ? out : undefined;
@@ -650,6 +345,9 @@ export function mergeAuditIntoDataset(
       vibeLine: patch.vibeLine?.trim() || item.vibeLine,
       claim: patch.claim?.trim() || item.claim,
       reality: patch.reality?.trim() || item.reality,
+      realitySourceIndices: patch.reality?.trim()
+        ? pickRealitySources(item, patch.realitySources, pass1Dataset.sources ?? [])
+        : item.realitySourceIndices,
       minus: patch.minus?.trim() || item.minus,
       longTermIssues: patch.longTermIssues?.trim() || item.longTermIssues,
       scores: {

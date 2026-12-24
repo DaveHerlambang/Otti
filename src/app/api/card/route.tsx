@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ImageResponse } from "next/og";
+import { formatCheckedAt } from "@/lib/checked-at";
 import { getClientIp } from "@/lib/ip";
 import { ReportCardRequestSchema, type ComparisonDataset } from "@/lib/schema";
 import { checkAndConsumeShareQuota } from "@/lib/storage";
@@ -226,7 +227,7 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                       color: "#0F766E",
                     }}
                   >
-                    {`Skor ${rec?.itemScores?.[winner.id] ?? winner.scores.balanced}% · ${clip(winner.realPrice || winner.tagPrice, 24)}`}
+                    {`Skor ${rec?.itemScores?.[winner.id] ?? winner.scores.balanced}% · ${clip(winner.tagPrice, 24)}`}
                   </div>
                 </div>
               )}
@@ -379,12 +380,16 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                         >
                           {isTop ? "#1 PALING WORTH IT" : `OPSI #${idx + 1}`}
                         </div>
-                        {item.citation?.verified && (
+                        {item.checkedAt && (
                           <div
                             style={{
                               display: "flex",
-                              background: "#DDEBE4",
-                              color: "#174D3C",
+                              background: item.priceSourceIndices?.length
+                                ? "#DDEBE4"
+                                : "#F3E4B8",
+                              color: item.priceSourceIndices?.length
+                                ? "#174D3C"
+                                : "#3B2F10",
                               border: "1px solid #141B29",
                               borderRadius: "999px",
                               padding: "3px 10px",
@@ -392,7 +397,9 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                               fontWeight: 800,
                             }}
                           >
-                            Ada sumber web
+                            {item.priceSourceIndices?.length
+                              ? `Ada sumber harga · ${formatCheckedAt(item.checkedAt)}`
+                              : `Harga belum terverifikasi · ${formatCheckedAt(item.checkedAt)}`}
                           </div>
                         )}
                         {item.variantAssumed && (
@@ -454,7 +461,7 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                             color: "#1E40AF",
                           }}
                         >
-                          {`Asli: ${clip(item.realPrice, 26)}`}
+                          {`Biaya: ${clip(item.realPrice, 26)}`}
                         </div>
                       </div>
                       <div

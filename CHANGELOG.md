@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-25
+
+### Added
+- "Biaya 12 bulan": the total spend over 12 months of normal use, computed in code with its assumptions shown (refills, recurring and one-time costs). When the lifetime of a product is unknown, prices are compared per content, or not ranked at all if the units differ (`src/lib/cost.ts`).
+- Budget status per product, computed instead of written by the AI. A recommendation over budget is replaced by the best one that fits (`src/lib/budget.ts`).
+- "Cek harganya di [n]" links a price to the pages behind it, only when a grounded sentence states that price for that product. Other prices are marked "Harga belum terverifikasi" (`src/lib/evidence.ts`).
+- The date on which prices were checked.
+- One log line per AI request with timing, tokens, searches and cost basis, without user input (`src/lib/request-log.ts`).
+- GitHub Actions run lint, tests and the build on every push without calling the AI.
+- 15 eval cases with reference prices and a scorer (`evals/`).
+
+### Changed
+- The AI is asked for the current price of the exact variant, the rent period, and facts that come from the text or a search result.
+- Comparisons cached by earlier versions are no longer reused, because their costs were computed differently.
+
+### Fixed
+- When the price on the card and the AI's number for the maths clash, such as an extra zero, the price on the card is used. Rent without a clear period shows "Belum bisa dihitung" instead of a wrong total.
+- Pages about complaints or a different product no longer count as proof of a price.
+- Products that were not found no longer show sources.
+- Quoted ad claims that do not appear in pasted text are replaced by "Klaim iklannya belum ketemu" when the product has no web source.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

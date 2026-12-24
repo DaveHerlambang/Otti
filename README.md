@@ -141,7 +141,7 @@ evals/                           # 15 comparison cases against real prices (paid
    ```
    Open [http://localhost:3000](http://localhost:3000).
 
-GitHub Actions runs lint, tests, and the build on every pull request and push to `main` without calling the AI. To measure answer quality before changing a prompt or model, see [evals/README.md](./evals/README.md); those runs use paid Gemini calls.
+GitHub Actions runs lint, tests, and the build on every push and pull request without calling the AI. To measure answer quality before changing a prompt or model, see [evals/README.md](./evals/README.md); those runs use paid Gemini calls.
 
 ---
 

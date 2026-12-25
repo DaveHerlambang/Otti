@@ -60,7 +60,7 @@ export function ScoreReasons({ item, category, hasCostRanking }: ScoreReasonsPro
               {definitions
                 .filter((def) => def.dimension === dimension.key)
                 .map((def) => {
-                  const { answer, reason } = answerOf(def.key);
+                  const { answer, reason, lowered } = answerOf(def.key);
                   const { Icon, className } = ANSWER_ICONS[answer];
                   return (
                     <li key={def.key} className="flex items-start gap-1.5">
@@ -72,7 +72,11 @@ export function ScoreReasons({ item, category, hasCostRanking }: ScoreReasonsPro
                         {def.label}?{" "}
                         <strong>{ANSWER_LABELS[answer]}</strong>
                         {reason && (
-                          <span className="text-[#4C5667]">, {reason}</span>
+                          <span className="text-[#4C5667]">
+                            , {reason}
+                            {lowered === "spec" && " (baru dari spek, belum ada review)"}
+                            {lowered === "vague" && " (buktinya belum lengkap)"}
+                          </span>
                         )}
                       </span>
                     </li>

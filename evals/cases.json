@@ -60,7 +60,7 @@
         { "match": "spotify", "price": [54990, 65000], "asOf": "2026-10-31", "source": "https://www.literally-apps.id/blog/harga-langganan-naik-2026-netflix-spotify-youtube" },
         { "match": "youtube", "price": [69000, 69000], "asOf": "2026-12-24", "source": "https://www.akunn.com/blog/harga-youtube-premium-2026" }
       ],
-      "expect": { "costComparison": "annual", "yearlyAbout": { "youtube": 828000 } }
+      "expect": { "category": "other", "costComparison": "annual", "yearlyAbout": { "youtube": 828000 } }
     },
     {
       "id": "moisturizer-isi-beda",
@@ -80,7 +80,7 @@
         { "match": "aqua", "price": [21500, 25000], "asOf": "2026-12-20", "source": "https://www.blibli.com/jual/galon-air-aqua-aqua" },
         { "match": "minerale", "price": [21000, 27000], "asOf": "2026-12-07", "source": "https://www.blibli.com/jual/le-minerale-galon" }
       ],
-      "expect": { "ranked": true }
+      "expect": { "category": "fnb", "ranked": true }
     },
     {
       "id": "shaver-refill",

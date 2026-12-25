@@ -2,7 +2,7 @@
 // Every case is a paid AI call, so nothing runs without --yes. See evals/README.md.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { alignHeadline } from "../src/lib/scoring.ts";
+import { alignHeadline, rankItems } from "../src/lib/scoring.ts";
 
 const { values: args } = parseArgs({
   options: {
@@ -79,6 +79,7 @@ function score(testCase, dataset, added) {
   }
 
   const winner = [...dataset.items].sort((a, b) => b.scores.balanced - a.scores.balanced)[0];
+  if (expect.category) check(`kategori ${expect.category}`, dataset.category === expect.category, dataset.category);
   if (expect.costComparison) check(`basis biaya ${expect.costComparison}`, dataset.costComparison === expect.costComparison, dataset.costComparison);
   if (expect.costComparisonNot) check(`basis biaya bukan ${expect.costComparisonNot}`, dataset.costComparison !== expect.costComparisonNot, dataset.costComparison);
   if (expect.ranked) check("biaya bisa diperingkat", new Set(dataset.items.map((it) => it.scores.hemat)).size > 1 && !dataset.items.some((it) => /Rp 0\//.test(it.realPrice)));
@@ -123,6 +124,10 @@ for (const testCase of cases) {
       id: testCase.id,
       cached: answer.meta.cached,
       ...score(testCase, answer.dataset, added),
+      isTied: rankItems(answer.dataset.items).tied.length > 0,
+      answers: answer.dataset.items.flatMap((it) =>
+        Object.values(it.checks ?? {}).map((c) => (c.lowered ? `partly (${c.lowered})` : c.answer))
+      ),
       queries: answer.dataset.telemetry?.searchQueryCount ?? 0,
       tokens: answer.dataset.telemetry?.totalTokens ?? 0,
     };
@@ -138,6 +143,11 @@ for (const testCase of cases) {
 
 const sum = (pick) => results.reduce((total, entry) => total + pick(entry), 0);
 const priced = results.flatMap((entry) => entry.prices);
+// How strict the checklist answers are: mostly "yes" means that scores say little
+const checklistAnswers = {};
+for (const answer of results.flatMap((entry) => entry.answers ?? [])) {
+  checklistAnswers[answer] = (checklistAnswers[answer] ?? 0) + 1;
+}
 const times = results.map((entry) => entry.ms).sort((a, b) => a - b);
 const summary = {
   label: args.label,
@@ -147,6 +157,8 @@ const summary = {
   // Must stay 0: a proven price that is wrong misleads people the most
   provenButWrong: priced.filter((p) => p.proven && !p.pass).length,
   checksPassed: `${sum((e) => e.checks.filter((c) => c.pass).length)}/${sum((e) => e.checks.length)}`,
+  checklistAnswers,
+  tiedCases: results.filter((entry) => entry.isTied).length,
   medianSeconds: +(times[Math.floor(times.length / 2)] / 1000).toFixed(1),
   searchQueries: sum((e) => e.queries ?? 0),
   tokens: sum((e) => e.tokens ?? 0),

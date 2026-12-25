@@ -104,6 +104,9 @@ export const ItemChecksSchema = z.record(
   z.object({
     answer: CheckAnswerSchema,
     reason: z.string().max(160).optional(),
+    // Why a "yes" was lowered to "partly": a spec sheet cannot answer a question about
+    // real use, and some questions need a fact that the reason does not give
+    lowered: z.enum(["spec", "vague"]).optional(),
   })
 );
 export type ItemChecks = z.infer<typeof ItemChecksSchema>;

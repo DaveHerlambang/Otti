@@ -155,7 +155,7 @@ export function buildCacheKey(parts: {
   });
   // Bump whenever the shape or meaning of a cached dataset changes.
   // v4: costs mean a 12-month total, and prices carry their own proof.
-  return "cmp_v5_" + hashValue(normalized);
+  return "cmp_v6_" + hashValue(normalized);
 }
 
 export async function getCachedComparison(

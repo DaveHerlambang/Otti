@@ -86,11 +86,18 @@ const FACT_RULES = `ATURAN KEJUJURAN FAKTA (berlaku untuk semua teks, termasuk h
 - Kelebihan, minus, keluhan 3-6 bulan, garansi, dan klaim iklan harus berasal dari teks/gambar user atau hasil pencarian tentang produk itu. Kalau tidak ada, tulis "Belum ada info soal ini". JANGAN mengisi dari dugaan umum (contoh salah: karet tutup melar, cat mengelupas, padahal tidak ada yang menyebutnya).
 - Tidak disebut bukan berarti tidak ada. Garansi yang tidak ditulis = "garansinya tidak disebut", bukan "tanpa garansi".`;
 
+const CATEGORY_RULES = `ATURAN category (menentukan pertanyaan checks, jadi pilih dari apa yang dibayar user):
+- skincare: skincare, makeup, perawatan tubuh dan rambut. gadget: elektronik, komputer, HP, konsol, audio. kos: kos, kontrakan, sewa tempat tinggal.
+- fnb: makanan dan minuman, termasuk air galon. daily_gear: barang fisik yang dipakai berulang, misal tumbler, tas, sepatu, alat cukur, alat rumah.
+- other: yang bukan barang fisik, misal langganan, aplikasi, dan jasa, atau yang gak masuk kategori lain.`;
+
 const CHECK_RULES = `ATURAN checks (kode yang menghitung skor dari sini, jadi jangan menulis skor sendiri):
 - Isi SEMUA pertanyaan untuk "category" yang dipakai, dengan key yang persis sama:
 ${describeChecklists()}
-- Format jawaban: "ya: alasan", "sebagian: alasan", "tidak: alasan", atau "tidak tahu". Alasannya maks 12 kata dan berisi fakta yang kamu temukan tentang produk itu.
-- Kalau faktanya gak ada, jawab "tidak tahu". Jangan menebak "ya". Pakai ukuran yang sama untuk semua produk.`;
+- Format jawaban: "ya: alasan [asal]", "sebagian: alasan [asal]", "tidak: alasan [asal]", atau "tidak tahu". Alasannya maks 12 kata.
+- [asal] diisi "[review]" kalau faktanya dari pengalaman pakai atau hasil tes orang, atau "[spek]" kalau dari spesifikasi, iklan, brand, toko, atau teks user. Pertanyaan bertanda [butuh review] tidak bisa dijawab "ya" dari spek.
+- Alasan harus menjawab pertanyaannya dengan angka atau kejadian nyata tentang produk itu. Pujian seperti "andal", "terbaik", atau "sangat kencang" bukan alasan.
+- "sebagian" kalau ada kekurangan yang disebut orang. Kalau faktanya gak ada, jawab "tidak tahu". Jangan menebak "ya". Pakai ukuran yang sama untuk semua produk.`;
 
 // Price and usage facts stay in separate sentences. Google links pages per sentence, so a
 // combined one makes a page about battery complaints look like proof of the price.
@@ -185,6 +192,7 @@ ${PRICE_SENTENCE_RULE} Lalu langsung diikuti blok \`\`\`json ... \`\`\` yang val
 }
 
 ${COST_DATA_RULES}
+${CATEGORY_RULES}
 ${CHECK_RULES}
 ${FACT_RULES}
 
@@ -584,6 +592,7 @@ ATURAN FORMAT OUTPUT (WAJIB):
 
 CATATAN:
 ${COST_DATA_RULES}
+${CATEGORY_RULES}
 ${CHECK_RULES}
 ${FACT_RULES}
 - Gunakan swatch bergantian: #DCE7F5, #F3DCE0, #F3E4B8, #DDEBE4.

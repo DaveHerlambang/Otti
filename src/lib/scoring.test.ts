@@ -45,6 +45,46 @@ describe("checklist scores", () => {
     assert.deepEqual(parseChecks(null), {});
   });
 
+  it("gives a full yes about real use only to reviews and tests", () => {
+    assert.deepEqual(
+      parseChecks({
+        performa: "ya: lancar di Genshin 60 fps [review]",
+        layar_kontrol: "ya: AMOLED 120Hz [spek].",
+        daya: "ya: baterai 5000 mAh",
+        garansi_resmi: "ya: 1 tahun dari SEIN [spek]",
+        minim_keluhan: "tidak: engsel patah setelah 5 bulan (review)",
+        servis: "ya: [spek]",
+      }),
+      {
+        performa: { answer: "yes", reason: "lancar di Genshin 60 fps" },
+        layar_kontrol: { answer: "partly", reason: "AMOLED 120Hz", lowered: "spec" },
+        daya: { answer: "partly", reason: "baterai 5000 mAh", lowered: "spec" },
+        garansi_resmi: { answer: "yes", reason: "1 tahun dari SEIN" },
+        minim_keluhan: { answer: "no", reason: "engsel patah setelah 5 bulan" },
+        servis: { answer: "unknown" },
+      }
+    );
+  });
+
+  it("lowers a yes whose reason lacks the fact that was asked for", () => {
+    const { bahan_jelas, minim_keluhan, servis, garansi_resmi } = parseChecks({
+      bahan_jelas: "ya: mengandung 5 jenis ceramide dan centella [spek]",
+      minim_keluhan: "ya: mayoritas pengguna lancar tanpa masalah besar [review]",
+      servis: "ya: service center tersebar luas [spek]",
+      garansi_resmi: "ya: dijamin distributor lokal [spek]",
+    });
+    for (const check of [bahan_jelas, minim_keluhan, servis, garansi_resmi]) {
+      assert.equal(check.answer, "partly");
+      assert.equal(check.lowered, "vague");
+    }
+    const good = parseChecks({
+      bahan_jelas: "ya: niacinamide 5% [spek]",
+      minim_keluhan: "ya: tidak ada isu setelah 6 bulan [review]",
+      servis: "ya: update OS sampai 2031 [spek]",
+    });
+    assert.ok(Object.values(good).every((check) => check.answer === "yes"));
+  });
+
   it("asks unique questions that cover both sides of the score", () => {
     for (const definitions of Object.values(CHECKLISTS)) {
       assert.ok(definitions.length >= 4 && definitions.length <= 6);
@@ -62,7 +102,7 @@ describe("checklist scores", () => {
         checks: answers("gadget", answer),
       });
     const { items } = applyMetrics(
-      makeDataset([item("bagus", "ya: ada", 10), item("jelek", "tidak: rusak", 99)], {
+      makeDataset([item("bagus", "ya: ada [review]", 10), item("jelek", "tidak: rusak", 99)], {
         category: "gadget",
       })
     );
@@ -99,7 +139,7 @@ describe("checklist scores", () => {
     const { items } = applyMetrics(
       makeDataset(
         [
-          makeItem({ id: "x", name: "Tabita Daily Cream", costData: { tagPriceIdr: 50_000 }, checks: answers("skincare", "ya: ada") }),
+          makeItem({ id: "x", name: "Tabita Daily Cream", costData: { tagPriceIdr: 50_000 }, checks: answers("skincare", "ya: ada [review]") }),
           makeItem({ id: "y", name: "Pelembap Biasa", costData: { tagPriceIdr: 150_000 }, checks: answers("skincare", "tidak: ada") }),
         ],
         { category: "skincare" }

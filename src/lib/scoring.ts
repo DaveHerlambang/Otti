@@ -15,61 +15,151 @@ export interface CheckDefinition {
   label: string;
   dimension: "nyaman" | "awet";
   weight: number;
+  /** Only people who used the product can answer this. A spec sheet earns "partly". */
+  needsReview: boolean;
+  /** What the AI must have found before it may answer "yes". */
+  yesWhen?: string;
+  /** What the reason for a "yes" must contain, so the AI cannot skip `yesWhen`. */
+  proof?: RegExp;
 }
 
 const check = (
   key: string,
   label: string,
   dimension: CheckDefinition["dimension"],
-  weight = 1
-): CheckDefinition => ({ key, label, dimension, weight });
+  options: Partial<Pick<CheckDefinition, "weight" | "needsReview" | "yesWhen" | "proof">> = {}
+): CheckDefinition => ({ key, label, dimension, weight: 1, needsReview: false, ...options });
+
+const NO_COMPLAINTS =
+  "ada review pemakaian 3 bulan atau lebih yang bilang masih awet. Gak nemu keluhan = tidak tahu";
+const SERVICE_PROOF =
+  "ada angka atau kejadian nyata, misal lama janji update atau klaim yang lancar. Cuma punya service center = sebagian";
 
 export const CHECKLISTS: Record<CategoryKey, CheckDefinition[]> = {
   skincare: [
-    check("minim_iritasi", "Jarang ada laporan iritasi atau breakout", "nyaman", 2),
-    check("tekstur", "Tekstur dan finish-nya nyaman seharian", "nyaman"),
-    check("hasil", "Hasilnya kerasa setelah dipakai rutin", "awet", 2),
-    check("bahan_jelas", "Bahan aktif dan kadarnya jelas", "awet"),
+    check("minim_iritasi", "Jarang ada laporan iritasi atau breakout", "nyaman", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("tekstur", "Tekstur dan finish-nya nyaman seharian", "nyaman", {
+      needsReview: true,
+    }),
+    check("hasil", "Hasilnya kerasa setelah dipakai rutin", "awet", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("bahan_jelas", "Bahan aktif dan kadarnya jelas", "awet", {
+      yesWhen: "kadar (%) bahan aktif utamanya disebut",
+      proof: /\d\s*%/,
+    }),
     check("kemasan", "Kemasannya awet dan jaga isinya", "awet"),
   ],
   gadget: [
-    check("performa", "Performanya lancar buat harian", "nyaman", 2),
-    check("layar_kontrol", "Layar, suara, atau kontrolnya enak dipakai", "nyaman"),
-    check("daya", "Baterai atau konsumsi dayanya aman", "nyaman"),
-    check("garansi_resmi", "Ada garansi resmi Indonesia", "awet", 2),
-    check("minim_keluhan", "Jarang ada keluhan berulang setelah 3–6 bulan", "awet", 2),
-    check("servis", "Servis, sparepart, atau update-nya terjamin", "awet"),
+    check("performa", "Performanya lancar buat harian", "nyaman", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("layar_kontrol", "Layar, suara, atau kontrolnya enak dipakai", "nyaman", {
+      needsReview: true,
+    }),
+    check("daya", "Baterai atau konsumsi dayanya aman", "nyaman", {
+      needsReview: true,
+    }),
+    check("garansi_resmi", "Ada garansi resmi Indonesia", "awet", {
+      weight: 2,
+      yesWhen: "lama garansi dan penanggungnya di Indonesia disebut",
+      proof: /\d/,
+    }),
+    check("minim_keluhan", "Jarang ada keluhan berulang setelah 3–6 bulan", "awet", {
+      weight: 2,
+      needsReview: true,
+      yesWhen: NO_COMPLAINTS,
+      proof: /bulan|tahun/i,
+    }),
+    check("servis", "Servis, sparepart, atau update-nya terjamin", "awet", {
+      yesWhen: SERVICE_PROOF,
+      proof: /\d|klaim|update|sparepart/i,
+    }),
   ],
   kos: [
-    check("kamar_lega", "Kamarnya lega dan gak pengap", "nyaman", 2),
+    check("kamar_lega", "Kamarnya lega dan gak pengap", "nyaman", {
+      weight: 2,
+    }),
     check("akses", "Lokasinya gampang buat harian", "nyaman"),
     check("fasilitas", "Fasilitas intinya lengkap", "nyaman"),
-    check("aman", "Keamanan dan aturannya jelas", "awet", 2),
+    check("aman", "Keamanan dan aturannya jelas", "awet", {
+      weight: 2,
+    }),
     check("biaya_tetap", "Biaya bulanannya gak gampang berubah", "awet"),
     check("kontrak_fleksibel", "Bisa keluar tanpa rugi besar", "awet"),
   ],
   fnb: [
-    check("rasa", "Rasanya banyak yang cocok", "nyaman", 2),
+    check("rasa", "Rasanya banyak yang cocok", "nyaman", {
+      weight: 2,
+      needsReview: true,
+    }),
     check("praktis", "Praktis disimpan dan dikonsumsi", "nyaman"),
-    check("konsisten", "Kualitasnya konsisten", "awet", 2),
-    check("kandungan_jelas", "Kandungannya jelas", "awet"),
-    check("tahan_simpan", "Tahan disimpan", "awet"),
+    check("konsisten", "Kualitasnya konsisten", "awet", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("kandungan_jelas", "Kandungannya jelas", "awet", {
+      yesWhen: "angka kandungannya disebut",
+    }),
+    check("tahan_simpan", "Tahan disimpan", "awet", {
+      yesWhen: "lama simpannya disebut",
+    }),
   ],
   daily_gear: [
-    check("nyaman_dipakai", "Nyaman dipakai tiap hari", "nyaman", 2),
+    check("nyaman_dipakai", "Nyaman dipakai tiap hari", "nyaman", {
+      weight: 2,
+      needsReview: true,
+    }),
     check("gampang_dirawat", "Gampang dibersihin dan dirawat", "nyaman"),
-    check("bahan_kuat", "Bahannya kuat", "awet", 2),
-    check("minim_keluhan", "Jarang ada keluhan berulang setelah 3–6 bulan", "awet", 2),
-    check("garansi_retur", "Garansi atau returnya jelas", "awet"),
+    check("bahan_kuat", "Bahannya kuat", "awet", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("minim_keluhan", "Jarang ada keluhan berulang setelah 3–6 bulan", "awet", {
+      weight: 2,
+      needsReview: true,
+      yesWhen: NO_COMPLAINTS,
+      proof: /bulan|tahun/i,
+    }),
+    check("garansi_retur", "Garansi atau returnya jelas", "awet", {
+      yesWhen: "lama garansi atau syarat returnya disebut",
+    }),
   ],
   other: [
-    check("sesuai_fungsi", "Fungsinya sesuai kebutuhan", "nyaman", 2),
-    check("gampang_dipakai", "Gampang dipakai", "nyaman"),
-    check("tahan_lama", "Tahan lama", "awet", 2),
-    check("minim_keluhan", "Jarang ada keluhan berulang", "awet", 2),
-    check("dukungan", "Garansi atau layanannya jelas", "awet"),
+    check("sesuai_fungsi", "Fungsinya sesuai kebutuhan", "nyaman", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("gampang_dipakai", "Gampang dipakai", "nyaman", {
+      needsReview: true,
+    }),
+    check("tahan_lama", "Tahan lama", "awet", {
+      weight: 2,
+      needsReview: true,
+    }),
+    check("minim_keluhan", "Jarang ada keluhan berulang", "awet", {
+      weight: 2,
+      needsReview: true,
+      yesWhen: NO_COMPLAINTS,
+      proof: /bulan|tahun/i,
+    }),
+    check("dukungan", "Garansi atau layanannya jelas", "awet", {
+      yesWhen: "lama garansi atau cara klaimnya disebut",
+    }),
   ],
 };
+
+// Categories that share a question also share its rules
+const DEFINITIONS_BY_KEY = new Map(
+  Object.values(CHECKLISTS)
+    .flat()
+    .map((def) => [def.key, def])
+);
 
 export const ANSWER_LABELS: Record<CheckAnswer, string> = {
   yes: "Ya",
@@ -92,7 +182,7 @@ export const TIGHT_MARGIN = 5;
 /** Nothing on BPOM's list may win, no matter how cheap or loved it is. */
 export const BPOM_LISTED_MAX_SCORE = 20;
 
-/** Reads the AI's "ya: garansi 1 tahun" answers. Anything unclear counts as unknown. */
+/** Reads the AI's "ya: garansi 1 tahun [spek]" answers. Anything unclear counts as unknown. */
 export function parseChecks(raw: unknown): ItemChecks {
   const checks: ItemChecks = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return checks;
@@ -102,10 +192,26 @@ export function parseChecks(raw: unknown): ItemChecks {
     const word = match?.[1].toLowerCase().replace(/\s+/, " ");
     const answer: CheckAnswer =
       word === "ya" ? "yes" : word === "sebagian" ? "partly" : word === "tidak" ? "no" : "unknown";
-    const reason = match?.[2].trim().slice(0, 160);
-    // A bare "ya" is a guess, so it earns nothing
-    checks[key.slice(0, 40)] =
-      answer !== "unknown" && reason ? { answer, reason } : { answer: "unknown" };
+    const [, text = "", source] =
+      (match?.[2] ?? "").trim().match(/^([\s\S]*?)\s*(?:[[(](review|spek)[\])])?[.\s]*$/i) ?? [];
+    const reason = text.trim().slice(0, 160);
+    const def = DEFINITIONS_BY_KEY.get(key);
+    const lowered =
+      answer !== "yes"
+        ? undefined
+        : def?.needsReview && source?.toLowerCase() !== "review"
+          ? ("spec" as const)
+          : def?.proof && !def.proof.test(reason)
+            ? ("vague" as const)
+            : undefined;
+    if (answer === "unknown" || !reason) {
+      // A bare "ya" is a guess, so it earns nothing
+      checks[key.slice(0, 40)] = { answer: "unknown" };
+    } else if (lowered) {
+      checks[key.slice(0, 40)] = { answer: "partly", reason, lowered };
+    } else {
+      checks[key.slice(0, 40)] = { answer, reason };
+    }
   }
   return checks;
 }
@@ -257,8 +363,12 @@ export function alignHeadline(headline: string, items: ProductItem[]): string {
 export function describeChecklists(): string {
   return Object.entries(CHECKLISTS)
     .map(([category, definitions]) => {
-      const questions = definitions.map((def) => `"${def.key}" (${def.label})`).join(", ");
-      return `  - ${category}: ${questions}`;
+      const questions = definitions.map(
+        (def) =>
+          `    "${def.key}": ${def.label}?${def.needsReview ? " [butuh review]" : ""}` +
+          (def.yesWhen ? ` "ya" hanya kalau ${def.yesWhen}.` : "")
+      );
+      return [`  - ${category}:`, ...questions].join("\n");
     })
     .join("\n");
 }

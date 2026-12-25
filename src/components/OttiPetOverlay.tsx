@@ -755,6 +755,9 @@ export function OttiPetOverlay({
 
   const leftPx = Math.round(pos.x - renderSize / 2);
   const topPx = Math.round(pos.y - renderSize * FOOT_Y_RATIO);
+  // The percentages are the bubble's own width: centred on Otti, but never past the edges
+  const bubbleShift = `clamp(${8 - pos.x}px, -50%, calc(100vw - ${Math.round(pos.x) + 20}px - 100%))`;
+  const isBubbleBelow = topPx < 60;
   const isAirborne =
     anim === "grab_start" || anim === "dragged" || anim === "fall";
 
@@ -794,7 +797,12 @@ export function OttiPetOverlay({
       >
         {/* Cheeky Otti Speech Bubble */}
         {bubble && (
-          <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-max max-w-[240px] sm:max-w-[290px] text-center leading-snug rounded-[14px] bg-white border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] px-3 py-1 text-[11.5px] font-extrabold text-[#141B29] fade-in">
+          <div
+            style={{ translate: bubbleShift }}
+            className={`pointer-events-none absolute left-1/2 ${
+              isBubbleBelow ? "top-full mt-1.5" : "bottom-full mb-1.5"
+            } w-max max-w-[240px] sm:max-w-[290px] text-center leading-snug rounded-[14px] bg-white border-[1.5px] border-[#141B29] shadow-[0_2px_0_#141B29] px-3 py-1 text-[11.5px] font-extrabold text-[#141B29] fade-in`}
+          >
             {bubble}
           </div>
         )}

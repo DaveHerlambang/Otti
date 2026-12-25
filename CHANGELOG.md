@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-25
+
+### Changed
+- Checklist answers need real evidence. Questions about real use only get a full "Ya" from a review or test, and some questions need a concrete fact, such as the warranty period or the percentage of an active ingredient. Weaker answers count as "Sebagian", with the reason shown (`src/lib/scoring.ts`).
+- Comparisons cached by earlier versions are no longer reused, because their checklists were less strict.
+- Fluid Compute is enabled in `vercel.json`, so AI requests can run for up to 120 seconds without a dashboard setting.
+
+### Fixed
+- Subscriptions and bottled water are no longer rated with the checklist for physical goods.
+- Otti's speech bubble no longer runs off the edge of the screen.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-25
+
+### Added
+- "Harga di tokoku beda": enter your own price, shipping, service fee and voucher, or the monthly rent. Costs, ranking, budget status and map are recomputed in the browser without the AI, and Otti's price can be restored. These prices never enter the shared cache (`src/lib/user-price.ts`).
+- "Kenapa skornya segini?" shows the checklist answers behind each score.
+- "Beda tipis" when the best scores are less than 5 points apart, also on the PNG report.
+- "Aman dibeli?" for skincare: product names are compared with BPOM's list of problem cosmetics of 13 July 2026, with links to check BPOM and halal registration. Exact matches are flagged and scored low; similar names are only marked for checking (`src/lib/bpom.ts`).
+- "Harga lama, per ..." on prices from pages that are two or more months old.
+
+### Changed
+- Scores are computed in code from 5–6 checklist questions per category and the costs, instead of being written by the AI (`src/lib/scoring.ts`). Presets keep their own scores.
+- The PNG report lists Otti's pick first, like the page.
+- Comparisons cached by earlier versions are no longer reused, because they have no checklist.
+
+### Fixed
+- Headlines that contradict the ranking, or call the costlier product cheaper, are replaced.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added

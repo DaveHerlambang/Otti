@@ -14,7 +14,9 @@ import {
   Globe,
   Loader2,
   MessageCircle,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Send,
   Share2,
@@ -38,9 +40,20 @@ import type {
 } from "@/lib/schema";
 import { cleanShareText, SHARE_LIMITS } from "@/lib/share-card";
 import { getAdaptiveSwatch } from "@/lib/swatch";
-import { formatCheckedAt } from "@/lib/checked-at";
+import { checkBpomList } from "@/lib/bpom";
+import { describeStalePrice, formatCheckedAt } from "@/lib/checked-at";
 import { formatIdr } from "@/lib/rupiah";
+import { headlineNamesOther, rankItems } from "@/lib/scoring";
 import { isItemAudited } from "@/lib/tco";
+import {
+  applyUserPrices,
+  isMonthlyPrice,
+  repriceRecommendation,
+  type PriceEdits,
+} from "@/lib/user-price";
+import { PriceEditForm } from "./PriceEditForm";
+import { SAFE_BUY_PANEL_ID, SafeBuyPanel } from "./SafeBuyPanel";
+import { ScoreReasons } from "./ScoreReasons";
 
 type ViewMode = "cards" | "rows" | "map";
 
@@ -118,7 +131,7 @@ interface ComparisonWorkspaceProps {
 }
 
 export function ComparisonWorkspace({
-  dataset,
+  dataset: original,
   meta,
   shareSeed,
   initialPriority = "",
@@ -129,10 +142,29 @@ export function ComparisonWorkspace({
   onOttiReact,
 }: ComparisonWorkspaceProps) {
   const [activeView, setActiveView] = useState<ViewMode>("cards");
-  const [overrideRec, setOverrideRec] =
-    useState<PersonalRecommendation | null>(null);
+  // The user's own prices never leave this component's state, except in questions to Otti
+  const [priceEdits, setPriceEdits] = useState<PriceEdits>({});
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const dataset = useMemo(
+    () => applyUserPrices(original, priceEdits),
+    [original, priceEdits]
+  );
+  const editedCount = dataset.items.filter((it) => it.priceFromUser).length;
+
+  const [overrideRec, setOverrideRec] = useState<{
+    rec: PersonalRecommendation;
+    /** The prices it was written for. */
+    items: ProductItem[];
+  } | null>(null);
   const [userPickedVibe, setUserPickedVibe] = useState<VibeKey | null>(null);
-  const recommendation = overrideRec ?? dataset.recommendation ?? null;
+  const recommendation = useMemo(() => {
+    const rec = overrideRec?.rec ?? original.recommendation;
+    const writtenFor = overrideRec?.items ?? original.items;
+    if (!rec) return null;
+    return writtenFor === dataset.items
+      ? rec
+      : repriceRecommendation(rec, writtenFor, dataset.items, dataset.category);
+  }, [overrideRec, original, dataset]);
   const activeVibe: VibeKey =
     userPickedVibe ?? (recommendation ? "custom" : "balanced");
   const [customPanelOpen, setCustomPanelOpen] = useState(false);
@@ -149,7 +181,7 @@ export function ComparisonWorkspace({
   const [mobilePair, setMobilePair] = useState<[string, string] | null>(null);
   const [pickerSide, setPickerSide] = useState<"left" | "right" | null>(null);
   const [selectedMapId, setSelectedMapId] = useState<string>(
-    dataset.recommendation?.recommendedItemId ?? dataset.items[0]?.id ?? ""
+    original.recommendation?.recommendedItemId ?? original.items[0]?.id ?? ""
   );
 
   // Phase 2: Incremental "+ Tambah penantang" state
@@ -318,7 +350,8 @@ export function ComparisonWorkspace({
           ...(vipCode ? { "x-vip-code": vipCode } : {}),
         },
         body: JSON.stringify({
-          dataset,
+          // The answer replaces the original, so it must not contain the user's prices
+          dataset: original,
           customPriority: initialPriority.trim() || undefined,
           maxBudget: initialBudget.trim() || undefined,
         }),
@@ -376,19 +409,42 @@ export function ComparisonWorkspace({
   }
 
   // 100% client-side deterministic re-ranking (0 ms, 0 API calls)
-  const ranked = useMemo(() => {
-    return [...dataset.items].sort((a, b) => {
-      const scoreA =
-        activeVibe === "custom" && recommendation
-          ? (recommendation.itemScores[a.id] ?? a.scores.balanced)
-          : a.scores[activeVibe === "custom" ? "balanced" : activeVibe];
-      const scoreB =
-        activeVibe === "custom" && recommendation
-          ? (recommendation.itemScores[b.id] ?? b.scores.balanced)
-          : b.scores[activeVibe === "custom" ? "balanced" : activeVibe];
-      return scoreB - scoreA;
-    });
+  const { ranked, tied } = useMemo(() => {
+    if (activeVibe !== "custom" || !recommendation) {
+      const key = activeVibe === "custom" ? "balanced" : activeVibe;
+      return rankItems(dataset.items, (it) => it.scores[key]);
+    }
+    const byScore = rankItems(
+      dataset.items,
+      (it) => recommendation.itemScores[it.id] ?? it.scores.balanced
+    ).ranked;
+    // The pick comes first, even if a product that is over budget scores higher
+    const isPick = (it: ProductItem) => it.id === recommendation.recommendedItemId;
+    return {
+      ranked: [...byScore.filter(isPick), ...byScore.filter((it) => !isPick(it))],
+      tied: [],
+    };
   }, [dataset.items, activeVibe, recommendation]);
+
+  // With a priority picked, first place may differ from the overall verdict on top
+  const needsVerdictLabel =
+    activeVibe !== "balanced" &&
+    (headlineNamesOther(dataset.headline, ranked) ||
+      (tied.length === 0 && /beda tipis/i.test(dataset.headline)));
+
+  function getRankBadge(item: ProductItem, rankIdx: number) {
+    if (activeVibe === "custom" && recommendation) {
+      return recommendation.recommendedItemId === item.id
+        ? { isTop: true, short: "PAS", long: "PAS BUAT KAMU" }
+        : { isTop: false, short: `OPSI #${rankIdx + 1}`, long: `OPSI #${rankIdx + 1}` };
+    }
+    if (tied.includes(item)) {
+      return { isTop: false, short: "BEDA TIPIS", long: "BEDA TIPIS" };
+    }
+    return rankIdx === 0
+      ? { isTop: true, short: "TOP #1", long: "MOST WORTH IT" }
+      : { isTop: false, short: `OPSI #${rankIdx + 1}`, long: `OPSI #${rankIdx + 1}` };
+  }
 
   const recommendedItem = useMemo(() => {
     if (!recommendation?.recommendedItemId) return null;
@@ -434,7 +490,7 @@ export function ComparisonWorkspace({
         return;
       }
 
-      setOverrideRec(json.recommendation);
+      setOverrideRec({ rec: json.recommendation, items: dataset.items });
       setSharePath(null);
       setRecLatencyMs(json.meta.latencyMs);
       setUserPickedVibe("custom");
@@ -489,7 +545,7 @@ export function ComparisonWorkspace({
           ...(vipCode ? { "x-vip-code": vipCode } : {}),
         },
         body: JSON.stringify({
-          dataset,
+          dataset: original,
           candidate,
           vipCode: vipCode ?? undefined,
         }),
@@ -697,6 +753,16 @@ export function ComparisonWorkspace({
   /** Says whether a source states this price. Mentioning the product is not enough. */
   function renderPriceProof(item: ProductItem, compact = false) {
     const size = compact ? "text-[9.5px]" : "text-[10.5px]";
+    if (item.priceFromUser) {
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border border-[#141B29] bg-[#DCE7F5] text-[#1E3A8A] font-extrabold px-2 py-0.5 ${size}`}
+        >
+          Harga dari kamu
+        </span>
+      );
+    }
+    const staleMonth = describeStalePrice(item.priceDate, item.checkedAt);
     if (!item.checkedAt && !isLiveResult) {
       return meta?.source === "preset" ? (
         <span
@@ -711,8 +777,18 @@ export function ComparisonWorkspace({
     const mentionLinks = renderSourceLinks(item.citation?.sourceIndices ?? []);
     const linkPill = `inline-flex items-center rounded-full border border-[#141B29] bg-[#DDEBE4] text-[#174D3C] font-extrabold pl-2 pr-1 ${size}`;
 
+    const stalePill = staleMonth && (
+      <span
+        title="Halaman sumbernya udah lama, jadi harga sekarang bisa beda. Cek di toko dulu ya."
+        className={`inline-flex items-center rounded-full border border-[#141B29] bg-[#F3E4B8] text-[#3B2F10] font-extrabold px-2 py-0.5 ${size}`}
+      >
+        Harga lama, per {staleMonth}
+      </span>
+    );
+
     if (priceLinks.length > 0) {
       return (
+        <>
         <span
           title="Otti dapet harga ini dari hasil Google yang nunjuk ke halaman ini. Harga di sana bisa udah berubah, jadi cek lagi sebelum bayar."
           className={linkPill}
@@ -720,10 +796,13 @@ export function ComparisonWorkspace({
           <span>Cek harganya di</span>
           {priceLinks}
         </span>
+        {stalePill}
+        </>
       );
     }
     return (
       <>
+        {stalePill}
         <span
           title="Otti gak nemu sumber yang nyebut harga ini. Cek langsung di toko dulu ya."
           className={`inline-flex items-center rounded-full border border-[#141B29] bg-[#F3E4B8] text-[#3B2F10] font-extrabold px-2 py-0.5 ${size}`}
@@ -766,12 +845,93 @@ export function ComparisonWorkspace({
             )}
           </div>
         )}
-        {item.checkedAt && (
+        {item.checkedAt && !item.priceFromUser && (
           <div className="text-[11px] font-medium text-[#4C5667]">
             Dicek {formatCheckedAt(item.checkedAt)}
           </div>
         )}
       </div>
+    );
+  }
+
+  /** A warning next to the name, for people who never scroll down to the panel. */
+  function renderBpomPill(item: ProductItem) {
+    const { result } = checkBpomList(item.name, dataset.category);
+    if (result === "none") return null;
+    return (
+      <a
+        href={`#${SAFE_BUY_PANEL_ID}`}
+        className={`inline-flex items-center gap-1 rounded-full border border-[#141B29] px-2 py-0.5 text-[10.5px] font-extrabold ${
+          result === "listed"
+            ? "bg-[#F3DCE0] text-[#7D2434]"
+            : "bg-[#F3E4B8] text-[#3B2F10]"
+        }`}
+      >
+        <AlertTriangle className="w-3 h-3 shrink-0" />
+        <span>
+          {result === "listed" ? "Ada di daftar temuan BPOM" : "Mirip nama di daftar BPOM"}
+        </span>
+      </a>
+    );
+  }
+
+  function renderPriceEditActions(item: ProductItem) {
+    const originalPrice = original.items.find((it) => it.id === item.id)?.tagPrice;
+    const linkClass =
+      "inline-flex items-center gap-1 min-h-[32px] p-0 border-0 bg-transparent text-left text-[12px] font-extrabold text-[#1E40AF] underline cursor-pointer";
+    return (
+      <div className="flex flex-col items-start">
+        {item.priceFromUser && (
+          <span className="text-[11.5px] font-medium text-[#4C5667]">
+            Dari Otti: {originalPrice}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-expanded={editingPriceId === item.id}
+          onClick={() =>
+            setEditingPriceId((prev) => (prev === item.id ? null : item.id))
+          }
+          className={linkClass}
+        >
+          <Pencil className="w-3 h-3 shrink-0" />
+          {item.priceFromUser ? "Ubah lagi" : "Harga di tokoku beda"}
+        </button>
+        {item.priceFromUser && (
+          <button
+            type="button"
+            onClick={() => restorePrice(item.id)}
+            className={linkClass}
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" />
+            Balikin harga Otti
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  function restorePrice(itemId: string) {
+    setEditingPriceId(null);
+    setPriceEdits((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([id]) => id !== itemId))
+    );
+  }
+
+  function renderPriceEditForm(item: ProductItem) {
+    if (editingPriceId !== item.id) return null;
+    return (
+      <PriceEditForm
+        key={item.id}
+        productName={item.name}
+        isMonthly={isMonthlyPrice(item, dataset.category)}
+        initial={priceEdits[item.id]}
+        onCancel={() => setEditingPriceId(null)}
+        onSave={(edit) => {
+          setPriceEdits((prev) => ({ ...prev, [item.id]: edit }));
+          setEditingPriceId(null);
+        }}
+      />
     );
   }
 
@@ -1010,6 +1170,11 @@ export function ComparisonWorkspace({
                 </div>
               </form>
             )}
+            {needsVerdictLabel && (
+              <p className="m-0 mt-2 text-[12.5px] font-bold text-[#4C5667]">
+                Secara umum, sebelum lihat prioritas kamu:
+              </p>
+            )}
             <h2 className="text-[20px] sm:text-[28px] font-extrabold leading-[1.2] tracking-tight mt-2 text-[#141B29]">
               {dataset.headline}
             </h2>
@@ -1085,6 +1250,29 @@ export function ComparisonWorkspace({
             >
               {isRetryingAudit && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{isRetryingAudit ? "Lagi diaudit..." : "Coba audit lagi"}</span>
+            </button>
+          </div>
+        )}
+
+        {editedCount > 0 && (
+          <div
+            role="status"
+            className="rounded-[14px] border-[1.5px] border-[#141B29] bg-[#DCE7F5] px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[13px] leading-[1.5] text-[#1E3A8A] fade-in"
+          >
+            <span>
+              <strong>{editedCount} harga pakai angka dari kamu.</strong> Peringkat,
+              budget, dan peta udah dihitung ulang. Ulasan Otti masih ditulis pakai
+              harga awal.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPriceEdits({});
+                setEditingPriceId(null);
+              }}
+              className="shrink-0 self-start sm:self-center rounded-full border border-[#141B29] bg-white px-3 py-2 text-[12.5px] font-extrabold text-[#141B29] cursor-pointer"
+            >
+              Balikin semua
             </button>
           </div>
         )}
@@ -1519,11 +1707,7 @@ export function ComparisonWorkspace({
                   VS
                 </span>
                 {mobilePairItems.map(({ item: it, rankIdx }, colIdx) => {
-                  const isCustomMode =
-                    activeVibe === "custom" && !!recommendation;
-                  const isTop = isCustomMode
-                    ? recommendation.recommendedItemId === it.id
-                    : rankIdx === 0;
+                  const badge = getRankBadge(it, rankIdx);
                   const score = getItemScore(it);
                   const side = colIdx === 0 ? "left" : "right";
                   return (
@@ -1537,16 +1721,12 @@ export function ComparisonWorkspace({
                       <div className="flex items-center justify-between gap-1">
                         <span
                           className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border border-[#141B29] truncate ${
-                            isTop
+                            badge.isTop
                               ? "bg-[#1E40AF] text-white"
                               : "bg-white text-[#141B29]"
                           }`}
                         >
-                          {isTop
-                            ? isCustomMode
-                              ? "PAS"
-                              : "TOP #1"
-                            : `OPSI #${rankIdx + 1}`}
+                          {badge.short}
                         </span>
                         <span className="font-mono text-[11px] font-bold bg-white border border-[#141B29] px-1.5 py-0.5 rounded-full shrink-0">
                           {score}%
@@ -1577,6 +1757,7 @@ export function ComparisonWorkspace({
                           Patokan: {it.variantAssumed}
                         </div>
                       )}
+                      {renderBpomPill(it)}
                     </div>
                   );
                 })}
@@ -1594,9 +1775,15 @@ export function ComparisonWorkspace({
                       {renderPriceProof(it, true)}
                       {renderBudgetFit(it, true)}
                     </div>
+                    {renderPriceEditActions(it)}
                   </div>
                 ))}
               </div>
+              {mobilePairItems.some(({ item: it }) => it.id === editingPriceId) && (
+                <div className="p-3 border-b border-[#E2E5EB] bg-[#F8FBFF]">
+                  {mobilePairItems.map(({ item: it }) => renderPriceEditForm(it))}
+                </div>
+              )}
 
               {/* Band 2: Honest Summary */}
               <div className="px-3 py-1.5 bg-[#FAF9F5] border-b border-[#E2E5EB] text-[10.5px] font-extrabold uppercase tracking-wider text-[#647084]">
@@ -1682,6 +1869,19 @@ export function ComparisonWorkspace({
                 })}
               </div>
 
+              {mobilePairItems.some(({ item: it }) => it.checks) && (
+                <div className="grid grid-cols-2 items-start gap-2 p-2 border-b border-[#E2E5EB] bg-white">
+                  {mobilePairItems.map(({ item: it }, colIdx) => (
+                    <ScoreReasons
+                      key={`score-${colIdx}-${it.id}`}
+                      item={it}
+                      category={dataset.category}
+                      hasCostRanking={hasCostRanking}
+                    />
+                  ))}
+                </div>
+              )}
+
               {/* Band 5: Heads Up / Minus */}
               <div className="px-3 py-1.5 bg-[#F3E4B8] border-b border-[#141B29]/20 text-[10.5px] font-extrabold uppercase tracking-wider text-[#3B2F10]">
                 Awas, minusnya
@@ -1711,10 +1911,7 @@ export function ComparisonWorkspace({
           <div className="hidden md:grid md:grid-cols-3 gap-5 items-stretch">
           {ranked.map((it, idx) => {
             const isOpen = !!openClaims[it.id];
-            const isCustomMode = activeVibe === "custom" && !!recommendation;
-            const isTop = isCustomMode
-              ? recommendation.recommendedItemId === it.id
-              : idx === 0;
+            const badge = getRankBadge(it, idx);
             const score = getItemScore(it);
 
             return (
@@ -1722,7 +1919,7 @@ export function ComparisonWorkspace({
                 key={it.id}
                 data-otti-ledge
                 className={`pop-box pop-lift p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4 ${
-                  isTop ? "pop-box-winner" : ""
+                  badge.isTop ? "pop-box-winner" : ""
                 }`}
               >
                 <div className="space-y-3.5 sm:space-y-4">
@@ -1732,16 +1929,12 @@ export function ComparisonWorkspace({
                   >
                     <span
                       className={`text-[11px] sm:text-[11.5px] font-extrabold px-2.5 sm:px-3 py-0.5 rounded-full border border-[#141B29] ${
-                        isTop
+                        badge.isTop
                           ? "bg-[#1E40AF] text-white"
                           : "bg-white text-[#141B29]"
                       }`}
                     >
-                      {isTop
-                        ? isCustomMode
-                          ? "PAS BUAT KAMU"
-                          : "MOST WORTH IT"
-                        : `OPSI #${idx + 1}`}
+                      {badge.long}
                     </span>
                     <span className="font-mono text-[12px] font-bold bg-white border border-[#141B29] px-2.5 py-0.5 rounded-full shrink-0">
                       {score}%
@@ -1757,6 +1950,7 @@ export function ComparisonWorkspace({
                         Patokan: {it.variantAssumed}
                       </div>
                     )}
+                    <div className="mt-1.5 empty:hidden">{renderBpomPill(it)}</div>
                     <div className="mt-2 pt-2 border-t border-[#E2E5EB] space-y-2">
                       <div>
                         <div className="text-[12px] font-semibold text-[#4C5667]">
@@ -1768,6 +1962,8 @@ export function ComparisonWorkspace({
                         {renderPriceProof(it)}
                         {renderBudgetFit(it)}
                       </div>
+                      {renderPriceEditActions(it)}
+                      {renderPriceEditForm(it)}
                     </div>
                   </div>
 
@@ -1822,6 +2018,11 @@ export function ComparisonWorkspace({
                     )}
                   </button>
                   {isOpen && renderRealityProof(it)}
+                  <ScoreReasons
+                    item={it}
+                    category={dataset.category}
+                    hasCostRanking={hasCostRanking}
+                  />
                 </div>
 
                 <div className="bg-[#F3E4B8] border-[1.5px] border-[#141B29] rounded-[13px] p-3.5 space-y-2 text-[13.5px] leading-[1.5] text-[#3B2F10]">
@@ -1940,11 +2141,7 @@ export function ComparisonWorkspace({
                   VS
                 </span>
                 {mobilePairItems.map(({ item: it, rankIdx }, colIdx) => {
-                  const isCustomMode =
-                    activeVibe === "custom" && !!recommendation;
-                  const isTop = isCustomMode
-                    ? recommendation.recommendedItemId === it.id
-                    : rankIdx === 0;
+                  const badge = getRankBadge(it, rankIdx);
                   const side = colIdx === 0 ? "left" : "right";
                   return (
                     <div
@@ -1957,16 +2154,12 @@ export function ComparisonWorkspace({
                       <div className="flex items-center justify-between gap-1">
                         <span
                           className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full border border-[#141B29] ${
-                            isTop
+                            badge.isTop
                               ? "bg-[#1E40AF] text-white"
                               : "bg-white text-[#141B29]"
                           }`}
                         >
-                          {isTop
-                            ? isCustomMode
-                              ? "PAS"
-                              : "TOP #1"
-                            : `#${rankIdx + 1}`}
+                          {badge.short}
                         </span>
                         <span className="font-mono text-[10.5px] font-bold bg-white border border-[#141B29] px-1.5 py-0.5 rounded-full">
                           {getItemScore(it)}%
@@ -2048,19 +2241,15 @@ export function ComparisonWorkspace({
                 <tr className="border-b-[1.5px] border-[#141B29] text-[13px] text-[#4C5667]">
                   <th className="py-3 pr-4 w-[22%]">Aspect</th>
                   {ranked.map((it, idx) => {
-                    const isCustomMode =
-                      activeVibe === "custom" && !!recommendation;
-                    const isTop = isCustomMode
-                      ? recommendation.recommendedItemId === it.id
-                      : idx === 0;
+                    const badge = getRankBadge(it, idx);
                     return (
                       <th
                         key={it.id}
                         className="py-3 px-3 text-[#141B29] font-extrabold"
                       >
-                        {isTop && (
+                        {(badge.isTop || tied.includes(it)) && (
                           <span className="text-[11px] font-extrabold text-[#1E40AF] block">
-                            {isCustomMode ? "PAS BUAT KAMU" : "TOP PICK"}
+                            {badge.long}
                           </span>
                         )}
                         {it.name}
@@ -2250,6 +2439,8 @@ export function ComparisonWorkspace({
           </aside>
         </div>
       )}
+
+      <SafeBuyPanel items={dataset.items} category={dataset.category} />
 
       {/* BOUNDED FOLLOW-UP Q&A ("Tanya Lanjutan ke Otti", max 3 turns, 0 search queries) */}
       <div data-otti-ledge className="pop-box overflow-hidden bg-white">

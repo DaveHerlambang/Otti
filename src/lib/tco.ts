@@ -6,7 +6,8 @@ import type {
   ProductItem,
   SleeperPick,
 } from "./schema";
-import { applyCostMetrics } from "./cost.ts";
+import { cleanPriceDate } from "./checked-at.ts";
+import { alignHeadline, applyMetrics, parseChecks } from "./scoring.ts";
 import {
   attachEvidence,
   pickRealitySources,
@@ -17,7 +18,7 @@ import {
  * Merges a newly researched contender into an existing comparison dataset:
  * - Deduplicates `id` and appends with a fresh swatch
  * - Merges new `sources` without shifting existing items' citation indices
- * - Re-ranks costs (`hemat` + `coords.x`) across all items
+ * - Recomputes costs and scores across all items
  */
 export function mergeContenderIntoDataset(params: {
   dataset: ComparisonDataset;
@@ -100,16 +101,18 @@ export function mergeContenderIntoDataset(params: {
     new Set([...(dataset.searchQueries ?? []), ...newSearchQueries])
   ).slice(0, 12);
 
+  const merged = applyMetrics({
+    ...dataset,
+    items: [...dataset.items, citedNewItem],
+    sources: mergedSources,
+    searchQueries: mergedQueries,
+    // Clear stale personal recommendation since contenders changed
+    recommendation: undefined,
+  });
   return {
     addedItemId: safeId,
-    dataset: applyCostMetrics({
-      ...dataset,
-      items: [...dataset.items, citedNewItem],
-      sources: mergedSources,
-      searchQueries: mergedQueries,
-      // Clear stale personal recommendation since contenders changed
-      recommendation: undefined,
-    }),
+    // The old headline may crown a product that the new one just beat
+    dataset: { ...merged, headline: alignHeadline(merged.headline, merged.items) },
   };
 }
 
@@ -120,12 +123,6 @@ export interface AuditPassItemPatch {
   reality?: string;
   minus?: string;
   longTermIssues?: string;
-  scores?: {
-    balanced?: number;
-    nyaman?: number;
-    awet?: number;
-  };
-  coordY?: number;
   /** Source numbers as shown to the user, starting at 1. */
   realitySources?: number[];
 }
@@ -259,6 +256,8 @@ export function sanitizeProductItem(
     tagPrice,
     realPrice: textOr(obj.realPrice, tagPrice),
     costData: sanitizeCostData(obj.costData),
+    priceDate: cleanPriceDate(obj.priceDate),
+    checks: parseChecks(obj.checks),
     scores: {
       balanced: score("balanced"),
       hemat: score("hemat"),
@@ -323,9 +322,9 @@ export function sanitizeCostData(raw: unknown): CostBreakdown | undefined {
 }
 
 /**
- * Merges Pass 2 (Cynical Auditor) output onto a calibrated Pass 1 dataset while
- * keeping deterministic TCO math (`scores.hemat`, `coords.x`, `costData`),
- * `citation` badges, and `sources` strictly intact.
+ * Merges Pass 2 (Cynical Auditor) texts onto a Pass 1 dataset. Everything computed by
+ * code (costs, scores, map position, sources) stays as it is, and the headline may not
+ * contradict the ranking.
  */
 export function mergeAuditIntoDataset(
   pass1Dataset: ComparisonDataset,
@@ -350,33 +349,6 @@ export function mergeAuditIntoDataset(
         : item.realitySourceIndices,
       minus: patch.minus?.trim() || item.minus,
       longTermIssues: patch.longTermIssues?.trim() || item.longTermIssues,
-      scores: {
-        balanced:
-          typeof patch.scores?.balanced === "number" &&
-          Number.isFinite(patch.scores.balanced)
-            ? clampInt(patch.scores.balanced, 0, 100)
-            : item.scores.balanced,
-        // Locked to deterministic TCO calibration from Pass 1
-        hemat: item.scores.hemat,
-        nyaman:
-          typeof patch.scores?.nyaman === "number" &&
-          Number.isFinite(patch.scores.nyaman)
-            ? clampInt(patch.scores.nyaman, 0, 100)
-            : item.scores.nyaman,
-        awet:
-          typeof patch.scores?.awet === "number" &&
-          Number.isFinite(patch.scores.awet)
-            ? clampInt(patch.scores.awet, 0, 100)
-            : item.scores.awet,
-      },
-      coords: {
-        // Locked to deterministic TCO calibration from Pass 1
-        x: item.coords.x,
-        y:
-          typeof patch.coordY === "number" && Number.isFinite(patch.coordY)
-            ? clampInt(patch.coordY, 14, 86)
-            : item.coords.y,
-      },
     };
   });
 
@@ -388,7 +360,7 @@ export function mergeAuditIntoDataset(
   const headline = audit.headline?.trim();
   const merged: ComparisonDataset = {
     ...pass1Dataset,
-    headline: headline || pass1Dataset.headline,
+    headline: headline ? alignHeadline(headline, mergedItems) : pass1Dataset.headline,
     clarifierQuestions:
       cleanClarifiers.length > 0
         ? cleanClarifiers

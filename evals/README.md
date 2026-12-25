@@ -20,7 +20,7 @@ Untuk pembanding versi lama, jalankan server dari `git worktree add ../otti-lama
 
 - `pricesCorrect`: harga yang masuk rentang acuan, dengan toleransi 5%.
 - `provenButWrong`: harga berlabel "Cek harganya di [1]" yang ternyata di luar rentang acuan. Harus 0.
-- `checksPassed`: pemeriksaan lain, misalnya produk fiktif tanpa harga dan perintah sisipan yang diabaikan. Versi sebelum 1.3.0 pasti gagal di pemeriksaan "basis biaya" karena belum punya datanya.
+- `checksPassed`: pemeriksaan lain, misalnya produk fiktif tanpa harga dan perintah sisipan yang diabaikan. Sejak v1.4.0 juga dicek apakah judul sama dengan peringkat dan minimal setengah checklist tiap produk terisi. Versi sebelum 1.3.0 pasti gagal di pemeriksaan "basis biaya", dan versi sebelum 1.4.0 di "checklist terisi", karena belum punya datanya.
 - `servedFromCache`: harus 0, supaya yang diukur benar-benar jawaban baru.
 
 Harga acuan di `cases.json` diambil dari ringkasan hasil pencarian pada tanggal `checkedOn`, belum dicocokkan satu per satu di toko. Cek ulang kalau sudah lewat sebulan. Folder `results/` tidak masuk Git.

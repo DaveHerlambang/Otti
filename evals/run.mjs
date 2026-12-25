@@ -2,6 +2,7 @@
 // Every case is a paid AI call, so nothing runs without --yes. See evals/README.md.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { alignHeadline } from "../src/lib/scoring.ts";
 
 const { values: args } = parseArgs({
   options: {
@@ -86,6 +87,13 @@ function score(testCase, dataset, added) {
   for (const [pattern, yearly] of Object.entries(expect.yearlyAbout ?? {})) {
     const cost = find(pattern)?.costData?.effectiveCostIdr;
     check(`biaya 12 bulan ${pattern}`, cost && Math.abs(cost - yearly) <= yearly * 0.06, cost);
+  }
+  check("judul sama dengan peringkat", alignHeadline(dataset.headline, dataset.items) === dataset.headline, dataset.headline);
+  // Without a reference price there may be nothing to find, and "unknown" is the right answer
+  for (const product of testCase.products.filter((p) => p.price)) {
+    const answers = Object.values(find(product.match)?.checks ?? {});
+    const known = answers.filter((c) => c.answer !== "unknown").length;
+    check(`checklist terisi: ${product.match}`, known * 2 >= answers.length && known > 0, `${known}/${answers.length}`);
   }
   if (testCase.add) {
     check("penantang masuk", added);

@@ -95,6 +95,19 @@ export const ItemEvidenceSchema = z.object({
 });
 export type ItemEvidence = z.infer<typeof ItemEvidenceSchema>;
 
+export const CheckAnswerSchema = z.enum(["yes", "partly", "no", "unknown"]);
+export type CheckAnswer = z.infer<typeof CheckAnswerSchema>;
+
+/** Answers per question in `CHECKLISTS` (scoring.ts). Scores are computed from these. */
+export const ItemChecksSchema = z.record(
+  z.string().max(40),
+  z.object({
+    answer: CheckAnswerSchema,
+    reason: z.string().max(160).optional(),
+  })
+);
+export type ItemChecks = z.infer<typeof ItemChecksSchema>;
+
 export const SleeperPickSchema = z.object({
   name: z.string().min(1),
   approxPrice: z.string().min(1),
@@ -117,6 +130,12 @@ export const ProductItemSchema = z.object({
   // Independent sources behind `reality`. Empty means Otti found no proof
   realitySourceIndices: z.array(z.number().int().nonnegative()).max(3).optional(),
   checkedAt: z.string().max(40).optional(),
+  // Month of the page behind the price ("2026-09"), only when the AI found one
+  priceDate: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  // The user typed this price over Otti's. Never reaches the shared cache
+  priceFromUser: z.boolean().optional(),
+  // Absent on presets and datasets saved before v1.4.0
+  checks: ItemChecksSchema.optional(),
   evidence: z.array(ItemEvidenceSchema).max(4).optional(),
   scores: z.object({
     balanced: z.number().min(0).max(100),

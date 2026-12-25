@@ -4,8 +4,10 @@ import type {
   PersonalRecommendation,
   ProductItem,
 } from "./schema";
+import { checkBpomList } from "./bpom.ts";
 import { readMonthlyRent, settleCostData } from "./cost.ts";
 import { extractRupiahAmounts, formatIdr } from "./rupiah.ts";
+import { BPOM_LISTED_MAX_SCORE, namesItem } from "./scoring.ts";
 
 /** Within budget, but with less than this share left over, counts as "tight". */
 const TIGHT_SHARE = 0.9;
@@ -78,9 +80,34 @@ export function checkBudget(
   return { budgetIdr: parsed, fit, overIdr, verdict };
 }
 
+/** Puts the pick on top of the scores, and drops a headline that praises another product. */
+function favourPick(
+  rec: PersonalRecommendation,
+  items: ProductItem[],
+  pick: ProductItem
+): PersonalRecommendation {
+  const itemScores = { ...rec.itemScores };
+  const rivals = items.filter((it) => it.id !== pick.id);
+  const best = Math.max(...rivals.map((it) => itemScores[it.id]));
+  if (best >= itemScores[pick.id]) {
+    itemScores[pick.id] = Math.min(100, best + 1);
+    for (const rival of rivals) {
+      itemScores[rival.id] = Math.min(itemScores[rival.id], itemScores[pick.id] - 1);
+    }
+  }
+  const praisesRival =
+    !namesItem(rec.headline, pick, items) &&
+    rivals.some((it) => namesItem(rec.headline, it, items));
+  return {
+    ...rec,
+    itemScores,
+    headline: praisesRival ? `${pick.name} paling pas buat kebutuhan kamu` : rec.headline,
+  };
+}
+
 /**
  * Combines the AI's recommendation with the computed budget status. A pick that turns
- * out to be over budget is replaced, together with the text that was written for it.
+ * out to be over budget, or on BPOM's list, is replaced together with its text.
  */
 export function finalizeRecommendation(
   rec: PersonalRecommendation,
@@ -88,13 +115,21 @@ export function finalizeRecommendation(
   maxBudget?: string,
   category?: CategoryKey
 ): PersonalRecommendation {
+  const listedIds = new Set(
+    items
+      .filter((it) => checkBpomList(it.name, category).result === "listed")
+      .map((it) => it.id)
+  );
   const itemScores: Record<string, number> = {};
   for (const item of items) {
     const raw = rec.itemScores?.[item.id];
-    itemScores[item.id] =
+    const score =
       typeof raw === "number" && Number.isFinite(raw)
         ? Math.max(0, Math.min(100, Math.round(raw)))
         : item.scores.balanced;
+    itemScores[item.id] = listedIds.has(item.id)
+      ? Math.min(score, BPOM_LISTED_MAX_SCORE)
+      : score;
   }
   const byScore = [...items].sort((a, b) => itemScores[b.id] - itemScores[a.id]);
   const known = items.some((it) => it.id === rec.recommendedItemId);
@@ -113,45 +148,63 @@ export function finalizeRecommendation(
     itemBudgetFit: undefined,
     itemOverBudgetIdr: undefined,
   };
-  if (!budgetText) return base;
+  const check = budgetText ? checkBudget(items, budgetText, category) : null;
+  const withBudget: PersonalRecommendation = check
+    ? {
+        ...base,
+        budgetVerdict: check.verdict,
+        itemBudgetFit: check.fit,
+        itemOverBudgetIdr: check.overIdr,
+      }
+    : base;
+  const original = items.find((it) => it.id === pickId);
+  if (!original) return withBudget;
+  const isListed = listedIds.has(original.id);
+  if (!isListed && check?.fit[original.id] !== "over") {
+    return favourPick(withBudget, items, original);
+  }
 
-  const check = checkBudget(items, budgetText, category);
-  const withBudget: PersonalRecommendation = {
-    ...base,
-    budgetVerdict: check.verdict,
-    itemBudgetFit: check.fit,
-    itemOverBudgetIdr: check.overIdr,
-  };
-  if (pickId === null || check.fit[pickId] !== "over") return withBudget;
-
-  const affordable = byScore.find((it) =>
-    ["within", "tight"].includes(check.fit[it.id])
+  const replacement = byScore.find(
+    (it) =>
+      !listedIds.has(it.id) &&
+      (!check || ["within", "tight"].includes(check.fit[it.id]))
   );
-  const original = items.find((it) => it.id === pickId)!;
-  const overBy = formatIdr(check.overIdr[pickId]);
-  if (!affordable) {
-    const allOver = items.every((it) => check.fit[it.id] === "over");
+  const problem = isListed
+    ? "namanya sama dengan produk di daftar bermasalah BPOM"
+    : `lebih ${formatIdr(check!.overIdr[original.id])}`;
+  if (!replacement) {
+    const allOver = items.every((it) => check?.fit[it.id] === "over");
     return {
       ...withBudget,
       recommendedItemId: null,
-      headline: allOver
-        ? "Skip dulu, semuanya di atas budget kamu"
-        : "Belum ada yang pasti masuk budget kamu",
+      headline: isListed
+        ? "Skip dulu, belum ada yang bisa Otti rekomendasiin"
+        : allOver
+          ? "Skip dulu, semuanya di atas budget kamu"
+          : "Belum ada yang pasti masuk budget kamu",
       reasoning: [
-        `${original.name} paling cocok, tapi lebih ${overBy} dari budget kamu.`,
+        isListed
+          ? `${original.name} ${problem}.`
+          : `${original.name} paling cocok, tapi ${problem} dari budget kamu.`,
       ],
-      tradeoffNote: "Naikin budgetnya, tunggu promo, atau cari opsi lain dulu ya.",
+      tradeoffNote: isListed
+        ? "Cari opsi lain yang nomor izin edarnya bisa kamu cek sendiri ya."
+        : "Naikin budgetnya, tunggu promo, atau cari opsi lain dulu ya.",
     };
   }
   return {
     ...withBudget,
-    recommendedItemId: affordable.id,
-    headline: `${affordable.name} paling pas yang masih masuk budget kamu`,
+    recommendedItemId: replacement.id,
+    headline: check
+      ? `${replacement.name} paling pas yang masih masuk budget kamu`
+      : `${replacement.name} paling pas buat kebutuhan kamu`,
     reasoning: [
-      `Skornya paling tinggi di antara yang masuk budget (${itemScores[affordable.id]}).`,
-      `${original.name} skornya ${itemScores[pickId]}, tapi lebih ${overBy}.`,
+      `Skornya paling tinggi di antara yang ${check ? "masuk budget" : "tersisa"} (${itemScores[replacement.id]}).`,
+      isListed
+        ? `${original.name} ${problem}.`
+        : `${original.name} skornya ${itemScores[original.id]}, tapi ${problem}.`,
     ],
-    tradeoffNote: affordable.minus,
+    tradeoffNote: replacement.minus,
   };
 }
 

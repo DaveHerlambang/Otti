@@ -131,7 +131,7 @@ describe("dataset merging & sanitizing", () => {
         makeItem({
           id: "mac-m2",
           name: "MacBook Air M2",
-          scores: { balanced: 80, hemat: 91, nyaman: 82, awet: 84 },
+          scores: { balanced: 88, hemat: 91, nyaman: 82, awet: 84 },
           coords: { x: 82, y: 40 },
           citation: { sourceIndices: [0], verified: true },
         }),
@@ -155,8 +155,6 @@ describe("dataset merging & sanitizing", () => {
           vibeLine: "Baterai badak, tapi RAM 8GB udah mepet banget.",
           claim: 'Klaim: "8GB di Mac setara 16GB"',
           reality: "Buka Chrome + Figma langsung swap ke SSD.",
-          scores: { balanced: 83, nyaman: 88, awet: 74 },
-          coordY: 26,
         },
       ],
     });
@@ -168,8 +166,6 @@ describe("dataset merging & sanitizing", () => {
     assert.equal(audited.items[0].coords.x, 82);
     assert.deepEqual(audited.items[0].citation, { sourceIndices: [0], verified: true });
     // Audited fields applied cleanly
-    assert.equal(audited.items[0].scores.awet, 74);
-    assert.equal(audited.items[0].coords.y, 26);
     assert.equal(audited.items[0].reality, "Buka Chrome + Figma langsung swap ke SSD.");
   });
 

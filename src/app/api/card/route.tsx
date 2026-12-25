@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ImageResponse } from "next/og";
-import { formatCheckedAt } from "@/lib/checked-at";
+import { describeStalePrice, formatCheckedAt } from "@/lib/checked-at";
 import { getClientIp } from "@/lib/ip";
 import { ReportCardRequestSchema, type ComparisonDataset } from "@/lib/schema";
+import { headlineNamesOther, rankItems } from "@/lib/scoring";
 import { checkAndConsumeShareQuota } from "@/lib/storage";
 import { APP_VERSION } from "@/lib/version";
 
@@ -54,16 +55,19 @@ export async function POST(req: NextRequest) {
 
 function buildReportImage(ds: ComparisonDataset): ImageResponse {
   const rec = ds.recommendation;
-  const sortedItems = [...ds.items].sort((a, b) => {
-    const scoreA = rec?.itemScores?.[a.id] ?? a.scores.balanced;
-    const scoreB = rec?.itemScores?.[b.id] ?? b.scores.balanced;
-    return scoreB - scoreA;
-  });
-
-  const winner =
-    (rec?.recommendedItemId
-      ? sortedItems.find((it) => it.id === rec.recommendedItemId)
-      : null) ?? sortedItems[0];
+  const { ranked, tied } = rankItems(
+    ds.items,
+    (it) => rec?.itemScores?.[it.id] ?? it.scores.balanced
+  );
+  const isPick = (id: string) => id === rec?.recommendedItemId;
+  // Same order as on the page: Otti's pick first, then by score
+  const sortedItems = [
+    ...ranked.filter((it) => isPick(it.id)),
+    ...ranked.filter((it) => !isPick(it.id)),
+  ];
+  const isTie = !rec && tied.length > 0;
+  // No crown when it is too close, or when Otti advised against all of them
+  const winner = isTie || rec?.recommendedItemId === null ? null : sortedItems[0];
 
   const hasVariantWarning = Boolean(ds.variantWarning?.trim());
   const hasRec = Boolean(rec);
@@ -164,6 +168,18 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                 padding: "24px 28px",
               }}
             >
+              {rec && headlineNamesOther(ds.headline, sortedItems) && (
+                <div
+                  style={{
+                    display: "flex",
+                    fontSize: "16px",
+                    fontWeight: 700,
+                    color: "#4C5667",
+                  }}
+                >
+                  Secara umum, sebelum lihat prioritas:
+                </div>
+              )}
               <div
                 style={{
                   display: "flex",
@@ -206,7 +222,7 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                         fontWeight: 800,
                       }}
                     >
-                      PALING WORTH IT
+                      {rec ? "PALING PAS" : "PALING WORTH IT"}
                     </div>
                     <div
                       style={{
@@ -325,7 +341,9 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
             {/* FULL CONTENDER BREAKDOWN CARDS */}
             {sortedItems.map((item, idx) => {
               const score = rec?.itemScores?.[item.id] ?? item.scores.balanced;
-              const isTop = idx === 0;
+              const isTop = item === winner;
+              const staleMonth = describeStalePrice(item.priceDate, item.checkedAt);
+              const hasPriceProof = !item.priceFromUser && !!item.priceSourceIndices?.length;
               return (
                 <div
                   key={item.id}
@@ -378,16 +396,22 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                             fontWeight: 800,
                           }}
                         >
-                          {isTop ? "#1 PALING WORTH IT" : `OPSI #${idx + 1}`}
+                          {isTop
+                            ? rec
+                              ? "#1 PALING PAS"
+                              : "#1 PALING WORTH IT"
+                            : isTie && tied.includes(item)
+                              ? "BEDA TIPIS"
+                              : `OPSI #${idx + 1}`}
                         </div>
                         {item.checkedAt && (
                           <div
                             style={{
                               display: "flex",
-                              background: item.priceSourceIndices?.length
+                              background: hasPriceProof && !staleMonth
                                 ? "#DDEBE4"
                                 : "#F3E4B8",
-                              color: item.priceSourceIndices?.length
+                              color: hasPriceProof && !staleMonth
                                 ? "#174D3C"
                                 : "#3B2F10",
                               border: "1px solid #141B29",
@@ -397,9 +421,13 @@ function buildReportImage(ds: ComparisonDataset): ImageResponse {
                               fontWeight: 800,
                             }}
                           >
-                            {item.priceSourceIndices?.length
-                              ? `Ada sumber harga · ${formatCheckedAt(item.checkedAt)}`
-                              : `Harga belum terverifikasi · ${formatCheckedAt(item.checkedAt)}`}
+                            {item.priceFromUser
+                              ? "Harga dari kamu"
+                              : staleMonth
+                                ? `Harga lama, per ${staleMonth}`
+                                : hasPriceProof
+                                  ? `Ada sumber harga · ${formatCheckedAt(item.checkedAt)}`
+                                  : `Harga belum terverifikasi · ${formatCheckedAt(item.checkedAt)}`}
                           </div>
                         )}
                         {item.variantAssumed && (

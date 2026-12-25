@@ -52,7 +52,7 @@ function tokenize(text: string): string[] {
   return text.match(/[a-z0-9]+(?:[.,][0-9]+)*/g) ?? [];
 }
 
-function extractNameWords(name: string): string[] {
+export function extractNameWords(name: string): string[] {
   const words: string[] = [];
   for (const raw of normalize(name.replace(/\([^)]*\)/g, " ")).split(/\s+/)) {
     const tokens = tokenize(raw);
@@ -78,6 +78,10 @@ function findWordEnds(word: string, tokens: string[]): number[] {
     }
   }
   return ends;
+}
+
+export function textHasWord(word: string, text: string): boolean {
+  return findWordEnds(word, tokenize(normalize(text))).length > 0;
 }
 
 /**

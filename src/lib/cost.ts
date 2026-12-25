@@ -50,7 +50,7 @@ function positive(value: number | undefined): number | undefined {
     : undefined;
 }
 
-function isRent(costData: CostBreakdown, category?: CategoryKey): boolean {
+export function isRent(costData: CostBreakdown, category?: CategoryKey): boolean {
   return category === "kos" || normalizeUnit(costData.unit)?.family === "time";
 }
 
